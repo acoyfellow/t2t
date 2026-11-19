@@ -60,7 +60,15 @@ export const GATEWAY_PROVIDER = 't2t-opencode';
 
 export type GatewayEnv = { readonly LLM_GATEWAY_URL: string; readonly LLM_GATEWAY_TOKEN: string };
 
-const anthropicBase = (url: string) => url.replace(/\/openai\/?$/, '/anthropic').replace(/\/$/, '');
+const gatewayRoot = (url: string) => url.replace(/\/$/, '').replace(/\/(openai|anthropic)(\/v1)?$/, '');
+
+const API_PATHS: Readonly<Record<string, string>> = {
+  'anthropic-messages': '/anthropic',
+  'openai-responses': '/openai/v1',
+  'openai-completions': '/openai/v1',
+};
+
+export const gatewayBaseFor = (url: string, api: string) => `${gatewayRoot(url)}${API_PATHS[api] ?? '/openai/v1'}`;
 
 export const tokenExpiry = (token: string): number | undefined => {
   const payload = token.split('.')[1];
@@ -75,7 +83,7 @@ export const tokenExpiry = (token: string): number | undefined => {
 };
 
 export const gatewayProvider = (env: GatewayEnv, currentToken: () => string): Provider => {
-  const baseUrl = anthropicBase(env.LLM_GATEWAY_URL);
+  const baseUrl = gatewayBaseFor(env.LLM_GATEWAY_URL, 'anthropic-messages');
   const headers = () => {
     const token = currentToken();
     return { 'cf-access-token': token, authorization: `Bearer ${token}`, 'X-Requested-With': 'xmlhttprequest' };
@@ -85,7 +93,7 @@ export const gatewayProvider = (env: GatewayEnv, currentToken: () => string): Pr
     name: 'OpenCode Cloudflare gateway',
     baseUrl,
     auth: { apiKey: { name: 'opencode gateway', resolve: async () => ({ auth: { headers: headers() }, source: 'gateway' }) } },
-    models: Object.values(OPENCODE_MODELS).map((model) => ({ ...model, provider: GATEWAY_PROVIDER, baseUrl, contextWindow: Math.min(model.contextWindow, VOICE_CONTEXT_TOKENS) })),
+    models: Object.values(OPENCODE_MODELS).map((model) => ({ ...model, provider: GATEWAY_PROVIDER, baseUrl: gatewayBaseFor(env.LLM_GATEWAY_URL, model.api), contextWindow: Math.min(model.contextWindow, VOICE_CONTEXT_TOKENS) })),
     api: {
       'anthropic-messages': anthropicMessagesApi(),
       'google-generative-ai': googleGenerativeAIApi(),

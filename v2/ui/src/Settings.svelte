@@ -99,7 +99,7 @@
     {/each}
   </aside>
 
-  <main class="flex-1 overflow-y-auto p-8">
+  <main class="min-w-0 flex-1 overflow-y-auto p-8">
     {#if section === 'windows'}
       <WindowsPanel />
     {:else if section === 'stats'}

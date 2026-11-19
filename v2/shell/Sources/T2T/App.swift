@@ -44,6 +44,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        trimLog()
         NSApp.setActivationPolicy(.accessory)
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = App.menuBarMark()
@@ -111,7 +112,9 @@ final class App: NSObject, NSApplicationDelegate {
             self?.speaker.stop()
             self?.bridge.emit(["type": "escape"])
         }
-        keys.onRaw = { [weak self] line in self?.log(line) }
+        if ProcessInfo.processInfo.environment["T2T_DEBUG_KEYS"] == "1" {
+            keys.onRaw = { [weak self] line in self?.log(line) }
+        }
         dictation.log = { [weak self] line in self?.log(line) }
         dictation.onSegment = { [weak self] piece in self?.segmentReady(piece) }
         dictation.onLevel = { [weak self] level in self?.bridge.emit(["type": "level", "value": level]) }
@@ -410,6 +413,16 @@ final class App: NSObject, NSApplicationDelegate {
 
     @objc private func openLog() {
         NSWorkspace.shared.open(logURL)
+    }
+
+    private static let keptLogLines = 5000
+
+    private func trimLog() {
+        guard let text = try? String(contentsOf: logURL, encoding: .utf8) else { return }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count > Self.keptLogLines * 2 else { return }
+        let kept = lines.suffix(Self.keptLogLines).joined(separator: "\n")
+        try? kept.data(using: .utf8)?.write(to: logURL, options: .atomic)
     }
 
     private func log(_ line: String) {
