@@ -1,9 +1,13 @@
 import AppKit
 import WebKit
 
+private final class BackgroundSettingsPanel: NSPanel {
+    override var canBecomeMain: Bool { false }
+}
+
 @MainActor
 final class SettingsWindow: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
+    private var window: NSPanel?
     private let bridge: Bridge
 
     init(bridge: Bridge) {
@@ -13,8 +17,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func show(_ url: URL, reload: Bool = false) {
         if let window {
             if reload, let webView = window.contentView as? WKWebView { webView.load(URLRequest(url: url)) }
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
             return
         }
         let controller = WKUserContentController()
@@ -24,11 +27,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         configuration.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: configuration)
         if #available(macOS 13.3, *) { webView.isInspectable = true }
-        let window = NSWindow(
+        let window = BackgroundSettingsPanel(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
+        window.becomesKeyOnlyIfNeeded = true
+        window.hidesOnDeactivate = false
         window.title = "t2t"
         window.contentView = webView
         window.isReleasedWhenClosed = false
@@ -37,14 +42,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         webView.load(URLRequest(url: url))
         bridge.settings = webView
         self.window = window
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
     }
 
     func windowWillClose(_ notification: Notification) {
         window = nil
         bridge.settings = nil
-        NSApp.setActivationPolicy(.accessory)
     }
 }

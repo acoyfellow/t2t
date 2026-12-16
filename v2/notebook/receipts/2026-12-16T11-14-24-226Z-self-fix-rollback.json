@@ -1,0 +1,28 @@
+{
+  "at": "2026-12-16T11:14:24.226Z",
+  "subject": "t2t-self-fix",
+  "revisionTag": "broken-mxq18vjv",
+  "candidateDigest": "b02734405cf652a9186383c957b1e01ec34fd217a63b3a00a153e19cf6bf7688",
+  "failureReason": "live health failed: ok=false keys=true resumed=true sigMatch=true err=none",
+  "restoredDigest": "2299cd20d06e5728f8cfee4bdff89a7473803a39ce67bc01dfcc62876c1fabbb",
+  "restoredHealth": {
+    "keys": true,
+    "accessibility": true,
+    "revision": "fix-probe-mxq18ez8",
+    "micActive": false,
+    "bundlePath": "/Applications/T2T.app",
+    "callPhase": "off",
+    "ok": true,
+    "callActive": false,
+    "ttsEngine": "aura-2",
+    "uptimeSeconds": 0,
+    "builtAt": "2026-12-16T11:13:58Z",
+    "inputMonitoring": true,
+    "selfFixProbe": "probe-mxq18ez8",
+    "speaking": false,
+    "pid": 7488,
+    "resumedFromToken": "3d31875f-a66",
+    "ambientMode": "active"
+  },
+  "chainOk": true
+}

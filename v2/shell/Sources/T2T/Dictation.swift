@@ -1,9 +1,13 @@
 import AVFoundation
+import CoreMedia
 import Foundation
 
 @MainActor
 final class Dictation {
-    private var engine = AVAudioEngine()
+    private var activeCapture: CaptureRunner?
+    private var runtimeErrorObserver: NSObjectProtocol?
+    private let sessionQueue = DispatchQueue(label: "dev.coey.t2t.capture.session")
+    private let sampleQueue = DispatchQueue(label: "dev.coey.t2t.capture.sample")
     private let meter = AudioMeter()
     private let recorder = PCMRecorder()
     var log: (String) -> Void = { _ in }
@@ -17,6 +21,13 @@ final class Dictation {
     private var pending: Task<Void, Never>?
     private var pieces: [String] = []
     private var session = 0
+    private var continuousMode = false
+    private var bargeInTimer: Timer?
+    private var bargeInFrames = 0
+    var isSpeakingProvider: () -> Bool = { false }
+    var onBargeIn: () -> Void = {}
+    var onCallUtterance: (String) -> Void = { _ in }
+    var isCapturing: Bool { activeCapture != nil }
 
     var pauseSeconds: Double {
         let saved = UserDefaults.standard.object(forKey: "pastePauseSeconds") as? Double ?? 0.55
@@ -30,24 +41,90 @@ final class Dictation {
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/whisper/ggml-base.en.bin").path
 
     func start() throws {
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        engine = AVAudioEngine()
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
+        continuousMode = false
+        try beginCapture(continuous: false)
+    }
+
+    func startContinuous() throws {
+        continuousMode = true
+        try beginCapture(continuous: true)
+    }
+
+    func stopContinuous() {
+        continuousMode = false
+        levelTimer?.invalidate()
+        levelTimer = nil
+        segmentTimer?.invalidate()
+        segmentTimer = nil
+        bargeInTimer?.invalidate()
+        bargeInTimer = nil
+        bargeInFrames = 0
+        onLevel(0)
+        teardownCapture()
+        session += 1
+        recorder.reset()
+        cut = 0
+        heardSpeech = false
+        pieces = []
+        pending = nil
+        log("continuous call capture stopped")
+    }
+
+    private func beginCapture(continuous: Bool) throws {
+        teardownCapture()
         session += 1
         meter.reset()
-        recorder.reset(sourceRate: format.sampleRate)
+        recorder.reset()
         cut = 0
         heardSpeech = false
         noiseFloor = 0.01
         pieces = []
         pending = nil
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format, block: makeTap(meter, recorder))
-        engine.prepare()
-        try engine.start()
-        log("dictation start: \(format.sampleRate)Hz/\(format.channelCount)ch")
+        bargeInFrames = 0
+
+        guard let device = AVCaptureDevice.default(for: .audio) else {
+            throw NSError(domain: "dev.coey.t2t", code: 1, userInfo: [NSLocalizedDescriptionKey: "no default audio input device"])
+        }
+        let input = try AVCaptureDeviceInput(device: device)
+        let output = AVCaptureAudioDataOutput()
+        output.audioSettings = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 16000.0,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        let delegate = CaptureDelegate(meter: meter, recorder: recorder)
+        output.setSampleBufferDelegate(delegate, queue: sampleQueue)
+
+        let capture = AVCaptureSession()
+        capture.beginConfiguration()
+        guard capture.canAddInput(input), capture.canAddOutput(output) else {
+            capture.commitConfiguration()
+            throw NSError(domain: "dev.coey.t2t", code: 2, userInfo: [NSLocalizedDescriptionKey: "cannot attach audio input/output to capture session"])
+        }
+        capture.addInput(input)
+        capture.addOutput(output)
+        capture.commitConfiguration()
+
+        runtimeErrorObserver = NotificationCenter.default.addObserver(
+            forName: .AVCaptureSessionRuntimeError,
+            object: capture,
+            queue: .main
+        ) { [weak self] notification in
+            let errText = (notification.userInfo?[AVCaptureSessionErrorKey] as? Error).map { "\($0)" } ?? "unknown"
+            Task { @MainActor [weak self] in
+                self?.log("dictation capture runtime error: \(errText)")
+            }
+        }
+
+        let runner = CaptureRunner(session: capture, delegate: delegate, sessionQueue: sessionQueue, sampleQueue: sampleQueue)
+        activeCapture = runner
+        runner.start()
+        log("\(continuous ? "call" : "dictation") start: 16000.0Hz/1ch [\(device.localizedName)]")
+
         levelTimer?.invalidate()
         levelTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -59,6 +136,41 @@ final class Dictation {
         segmentTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkForPause() }
         }
+        bargeInTimer?.invalidate()
+        bargeInTimer = nil
+        if continuous {
+            bargeInTimer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.checkBargeIn() }
+            }
+        }
+    }
+
+    private func checkBargeIn() {
+        guard continuousMode, isSpeakingProvider() else {
+            bargeInFrames = 0
+            return
+        }
+        let threshold = max(noiseFloor * 5.0, 0.035)
+        if meter.current > threshold {
+            bargeInFrames += 1
+            if bargeInFrames >= 2 {
+                bargeInFrames = 0
+                onBargeIn()
+            }
+        } else {
+            bargeInFrames = 0
+        }
+    }
+
+    private func teardownCapture() {
+        if let observer = runtimeErrorObserver {
+            NotificationCenter.default.removeObserver(observer)
+            runtimeErrorObserver = nil
+        }
+        if let runner = activeCapture {
+            activeCapture = nil
+            runner.stopAsync()
+        }
     }
 
     private func checkForPause() {
@@ -66,6 +178,13 @@ final class Dictation {
         let total = recorder.count
         let window = Int(rate * 0.1)
         guard total - cut > window else { return }
+        if continuousMode && isSpeakingProvider() {
+            if total - cut > Int(rate * 2.0) {
+                recorder.trimPrefix(total - window)
+                cut = 0
+            }
+            return
+        }
         let recent = recorder.rms(from: total - window, to: total)
         noiseFloor = min(max(noiseFloor * 0.995 + recent * 0.005, 0.002), max(recent, 0.002))
         let speechThreshold = max(noiseFloor * 3, 0.006)
@@ -75,6 +194,9 @@ final class Dictation {
         let quiet = total - cut > pauseWindow && recorder.rms(from: total - pauseWindow, to: total) < max(noiseFloor * 2, 0.004)
         if heardSpeech && length >= minimumSegmentSeconds && quiet {
             emit(upTo: total, final: false)
+        } else if !heardSpeech && continuousMode && length >= 4.0 {
+            recorder.trimPrefix(total - window)
+            cut = 0
         } else if length >= maximumSegmentSeconds {
             emit(upTo: total, final: false)
         }
@@ -82,15 +204,21 @@ final class Dictation {
 
     private func emit(upTo end: Int, final: Bool) {
         let start = cut
-        cut = end
         let spoke = heardSpeech
         heardSpeech = false
         let samples = recorder.slice16k(from: start, to: end)
+        if continuousMode {
+            recorder.trimPrefix(end)
+            cut = 0
+        } else {
+            cut = end
+        }
         guard spoke || final, samples.count > 16000 / 4 else { return }
         let whisper = self.whisper
         let model = self.model
         let previous = pending
         let current = session
+        let isContinuous = continuousMode
         pending = Task {
             await previous?.value
             let started = Date()
@@ -99,6 +227,10 @@ final class Dictation {
             self.log("segment \(String(format: "%.1f", Double(samples.count) / 16000))s → \(String(format: "%.2f", Date().timeIntervalSince(started)))s exit=\(text.status) \(text.error.prefix(120))")
             let cleaned = cleanSegment(text.text)
             guard !cleaned.isEmpty else { return }
+            if isContinuous {
+                self.onCallUtterance(cleaned)
+                return
+            }
             self.pieces.append(cleaned)
             self.onSegment(self.pieces.count == 1 ? cleaned : " " + cleaned)
         }
@@ -113,18 +245,19 @@ final class Dictation {
             return done("")
         }
         session += 1
-        recorder.reset(sourceRate: audio.processingFormat.sampleRate)
+        recorder.reset()
         cut = 0
         heardSpeech = false
         noiseFloor = 0.01
         pieces = []
         pending = nil
+        let sourceRate = audio.processingFormat.sampleRate
         let all = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
-        let step = Int(audio.processingFormat.sampleRate * 0.1)
+        let step = Int(sourceRate * 0.1)
         Task {
             var offset = 0
             while offset < all.count {
-                recorder.appendSamples(Array(all[offset..<min(all.count, offset + step)]))
+                recorder.appendSamples(Array(all[offset..<min(all.count, offset + step)]), rate: sourceRate)
                 offset += step
                 checkForPause()
                 try? await Task.sleep(for: .milliseconds(100))
@@ -141,13 +274,23 @@ final class Dictation {
         segmentTimer?.invalidate()
         segmentTimer = nil
         onLevel(0)
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        log("dictation stop: buffers=\(meter.buffers) peak=\(String(format: "%.4f", meter.peak)) seconds=\(String(format: "%.2f", Double(recorder.count) / recorder.rate))")
-        emit(upTo: recorder.count, final: true)
-        let last = pending
-        Task {
+        if let observer = runtimeErrorObserver {
+            NotificationCenter.default.removeObserver(observer)
+            runtimeErrorObserver = nil
+        }
+        let runner = activeCapture
+        activeCapture = nil
+        let current = session
+        Task { @MainActor [weak self] in
+            if let runner {
+                await runner.stopAndDrain()
+            }
+            guard let self, self.session == current else { return }
+            self.log("dictation stop: buffers=\(self.meter.buffers) peak=\(String(format: "%.4f", self.meter.peak)) seconds=\(String(format: "%.2f", Double(self.recorder.count) / self.recorder.rate))")
+            self.emit(upTo: self.recorder.count, final: true)
+            let last = self.pending
             await last?.value
+            guard self.session == current else { return }
             done(self.pieces.joined(separator: " "))
         }
     }
@@ -215,19 +358,121 @@ nonisolated func writeWav(_ samples: [Float], to url: URL) throws {
     try data.write(to: url)
 }
 
-final class PCMRecorder: @unchecked Sendable {
-    private let lock = NSLock()
-    private var samples: [Float] = []
-    private var sourceRate: Double = 48000
+final class CaptureRunner: @unchecked Sendable {
+    private let session: AVCaptureSession
+    private let delegate: CaptureDelegate
+    private let sessionQueue: DispatchQueue
+    private let sampleQueue: DispatchQueue
 
-    func reset(sourceRate: Double) {
-        lock.withLock {
-            samples = []
-            self.sourceRate = sourceRate
+    init(session: AVCaptureSession, delegate: CaptureDelegate, sessionQueue: DispatchQueue, sampleQueue: DispatchQueue) {
+        self.session = session
+        self.delegate = delegate
+        self.sessionQueue = sessionQueue
+        self.sampleQueue = sampleQueue
+    }
+
+    func start() {
+        sessionQueue.async {
+            self.session.startRunning()
         }
     }
 
-    var rate: Double { lock.withLock { sourceRate } }
+    func stopAsync() {
+        delegate.deactivate()
+        sessionQueue.async {
+            self.session.stopRunning()
+        }
+    }
+
+    func stopAndDrain() async {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async {
+                self.session.stopRunning()
+                self.delegate.deactivate()
+                self.sampleQueue.sync {}
+                continuation.resume()
+            }
+        }
+    }
+}
+
+final class CaptureDelegate: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var active = true
+    private let meter: AudioMeter
+    private let recorder: PCMRecorder
+
+    init(meter: AudioMeter, recorder: PCMRecorder) {
+        self.meter = meter
+        self.recorder = recorder
+    }
+
+    func deactivate() {
+        lock.withLock { active = false }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let isActive = lock.withLock { active }
+        guard isActive else { return }
+        guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
+        let sampleRate: Double
+        if let desc = CMSampleBufferGetFormatDescription(sampleBuffer),
+           let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc),
+           asbd.pointee.mSampleRate > 0 {
+            sampleRate = asbd.pointee.mSampleRate
+        } else {
+            sampleRate = 16000
+        }
+        let samples = extractFloatSamples(from: block)
+        guard !samples.isEmpty else { return }
+        meter.recordSamples(samples)
+        recorder.appendSamples(samples, rate: sampleRate)
+    }
+}
+
+nonisolated func extractFloatSamples(from block: CMBlockBuffer) -> [Float] {
+    var lengthAtOffset = 0
+    var totalLength = 0
+    var pointer: UnsafeMutablePointer<Int8>?
+    let status = CMBlockBufferGetDataPointer(
+        block,
+        atOffset: 0,
+        lengthAtOffsetOut: &lengthAtOffset,
+        totalLengthOut: &totalLength,
+        dataPointerOut: &pointer
+    )
+    let sampleCount = totalLength / MemoryLayout<Float>.size
+    guard status == kCMBlockBufferNoErr, sampleCount > 0 else { return [] }
+    if let pointer, lengthAtOffset == totalLength {
+        return pointer.withMemoryRebound(to: Float.self, capacity: sampleCount) {
+            Array(UnsafeBufferPointer(start: $0, count: sampleCount))
+        }
+    }
+    var output = [Float](repeating: 0, count: sampleCount)
+    let copyStatus = output.withUnsafeMutableBytes { raw -> OSStatus in
+        guard let base = raw.baseAddress else { return -1 }
+        return CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: sampleCount * MemoryLayout<Float>.size, destination: base)
+    }
+    return copyStatus == kCMBlockBufferNoErr ? output : []
+}
+
+final class PCMRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var samples: [Float] = []
+    private var lastRate: Double = 0
+    private var phase: Double = 0
+    private var previousSample: Float = 0
+
+    func reset() {
+        lock.withLock {
+            samples = []
+            lastRate = 0
+            phase = 0
+            previousSample = 0
+        }
+    }
+
+    var rate: Double { 16000 }
     var count: Int { lock.withLock { samples.count } }
 
     func rms(from start: Int, to end: Int) -> Float {
@@ -242,43 +487,65 @@ final class PCMRecorder: @unchecked Sendable {
     }
 
     func slice16k(from start: Int, to end: Int) -> [Float] {
-        let (source, rate) = lock.withLock { () -> ([Float], Double) in
+        lock.withLock {
             let lower = max(0, start)
             let upper = min(samples.count, end)
-            return (upper > lower ? Array(samples[lower..<upper]) : [], sourceRate)
+            return upper > lower ? Array(samples[lower..<upper]) : []
         }
-        return downsample(source, from: rate)
     }
 
-    func appendSamples(_ chunk: [Float]) {
-        lock.withLock { samples.append(contentsOf: chunk) }
+    func trimPrefix(_ countToDrop: Int) {
+        lock.withLock {
+            guard countToDrop > 0 else { return }
+            if countToDrop >= samples.count {
+                samples.removeAll(keepingCapacity: true)
+            } else {
+                samples.removeFirst(countToDrop)
+            }
+        }
+    }
+
+    func appendSamples(_ chunk: [Float], rate sourceRate: Double) {
+        guard !chunk.isEmpty, sourceRate > 0 else { return }
+        lock.withLock {
+            if abs(sourceRate - 16000) < 1 {
+                samples.append(contentsOf: chunk)
+                lastRate = 16000
+                phase = 0
+                previousSample = chunk[chunk.count - 1]
+                return
+            }
+            if abs(sourceRate - lastRate) >= 1 {
+                lastRate = sourceRate
+                phase = 0
+                previousSample = chunk[0]
+            }
+            let ratio = sourceRate / 16000.0
+            let limit = Double(chunk.count - 1)
+            if phase < -1 { phase = 0 }
+            while phase < limit {
+                let index = Int(floor(phase))
+                let frac = Float(phase - Double(index))
+                let s0 = index < 0 ? previousSample : chunk[index]
+                let s1 = chunk[index + 1]
+                samples.append(s0 + (s1 - s0) * frac)
+                phase += ratio
+            }
+            phase -= Double(chunk.count)
+            previousSample = chunk[chunk.count - 1]
+        }
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
-        guard let channel = buffer.floatChannelData?[0] else { return }
-        let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
-        lock.withLock { samples.append(contentsOf: chunk) }
+        let frames = Int(buffer.frameLength)
+        guard frames > 0, let channel = buffer.floatChannelData?[0] else { return }
+        let chunk = Array(UnsafeBufferPointer(start: channel, count: frames))
+        appendSamples(chunk, rate: buffer.format.sampleRate)
     }
 
     func drain16k() -> [Float] {
-        let (source, rate) = lock.withLock { (samples, sourceRate) }
-        return downsample(source, from: rate)
+        lock.withLock { samples }
     }
-}
-
-nonisolated func downsample(_ source: [Float], from rate: Double) -> [Float] {
-        let ratio = rate / 16000
-        guard ratio > 0, !source.isEmpty else { return [] }
-        let count = Int(Double(source.count) / ratio)
-        var output = [Float](repeating: 0, count: count)
-        for index in 0..<count {
-            let start = Int(Double(index) * ratio)
-            let end = min(source.count, max(start + 1, Int(Double(index + 1) * ratio)))
-            var sum: Float = 0
-            for position in start..<end { sum += source[position] }
-            output[index] = sum / Float(end - start)
-        }
-        return output
 }
 
 final class AudioMeter: @unchecked Sendable {
@@ -290,25 +557,16 @@ final class AudioMeter: @unchecked Sendable {
     var buffers: Int { lock.withLock { bufferCount } }
     var peak: Float { lock.withLock { peakLevel } }
     func reset() { lock.withLock { bufferCount = 0; peakLevel = 0; latestLevel = 0 } }
-    func record(_ buffer: AVAudioPCMBuffer) {
+    func recordSamples(_ samples: [Float]) {
         var level: Float = 0
         var energy: Float = 0
-        let frames = Int(buffer.frameLength)
-        if let samples = buffer.floatChannelData?[0] {
-            for index in 0..<frames {
-                level = max(level, abs(samples[index]))
-                energy += samples[index] * samples[index]
-            }
+        let frames = samples.count
+        for sample in samples {
+            level = max(level, abs(sample))
+            energy += sample * sample
         }
         let rms = frames > 0 ? (energy / Float(frames)).squareRoot() : 0
         lock.withLock { bufferCount += 1; peakLevel = max(peakLevel, level); latestLevel = rms }
-    }
-}
-
-nonisolated func makeTap(_ meter: AudioMeter, _ recorder: PCMRecorder) -> AVAudioNodeTapBlock {
-    { buffer, _ in
-        meter.record(buffer)
-        recorder.append(buffer)
     }
 }
 

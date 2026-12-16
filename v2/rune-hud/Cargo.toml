@@ -1,0 +1,7 @@
+[package]
+name = "t2t-rune-hud"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "48d946a69ea40a76619352a70b9f7af1dfe75e5d", default-features = true }

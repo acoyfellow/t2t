@@ -38,7 +38,15 @@ export default {
       return withCors(await env.AGENT.get(env.AGENT.idFromName('me')).fetch(request));
     }
     if (!timingSafeEqual(keyOf(request, url), env.T2T_KEY)) return new Response('unauthorized', { status: 401 });
-    if (url.pathname === '/agent' || url.pathname === '/agent/turns' || url.pathname === '/agent/gateway-token') {
+    if (
+      url.pathname === '/agent' ||
+      url.pathname === '/agent/turns' ||
+      url.pathname === '/agent/gateway-token' ||
+      url.pathname === '/agent/heard-ledgers' ||
+      url.pathname === '/agent/health' ||
+      url.pathname === '/agent/tts' ||
+      url.pathname === '/agent/voice-ws'
+    ) {
       return env.AGENT.get(env.AGENT.idFromName('me')).fetch(request);
     }
     return new Response('not found', { status: 404 });

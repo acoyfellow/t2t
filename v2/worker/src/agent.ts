@@ -22,6 +22,8 @@ import { turnNext } from './turnMachine.ts';
 import {
   ClientFrameJson,
   type DrawShape,
+  type HeardLedgerEntry,
+  type HeardLedgerFrame,
   type McpTool,
   type ServerFrame,
   ServerFrameJson,
@@ -89,6 +91,7 @@ const PROMPT = [
   'Answer in one or two short spoken sentences. No markdown. Windows you open can be as long and detailed as they need to be.',
   'The user may have local MCP tools on their Mac. They are listed with each request. Call mcp_describe to read a tool input schema, then mcp_call to run it.',
   'Only call MCP tools the request needs. Say plainly what a tool returned. If a tool needs a login, tell the user which command to run.',
+  'When the user asks you to inspect yourself, fix a bug in yourself, or roll back, use the local keeper MCP tools (keeper.self_inspect, keeper.self_fix, keeper.self_rollback, keeper.self_history). Never claim a repair succeeded unless keeper returned a verified Keel promotion receipt.',
   '',
   DEMO_BRIEF,
 ].join('\n');
@@ -239,6 +242,260 @@ export class Agent extends DurableObject<AgentEnv> {
   private saveRecord(record: TurnRecord): void {
     const rest = this.records().filter((existing) => existing.turnId !== record.turnId);
     this.ctx.storage.kv.put('turns', encodeRecords([...rest, record].slice(-RECORD_LIMIT)));
+  }
+
+  private heardLedgers(): HeardLedgerEntry[] {
+    return this.ctx.storage.kv.get<HeardLedgerEntry[]>('heardLedgers') ?? [];
+  }
+
+  private saveHeardLedger(frame: HeardLedgerFrame): HeardLedgerEntry {
+    const entry: HeardLedgerEntry = {
+      turnId: frame.turnId,
+      generated: frame.generated,
+      heard: frame.heard,
+      interrupted: frame.interrupted,
+      interruptLatencyMs: frame.interruptLatencyMs,
+      reason: frame.reason ?? (frame.interrupted ? 'interrupted' : 'completed'),
+      at: Date.now(),
+    };
+    const next = [...this.heardLedgers(), entry].slice(-100);
+    this.ctx.storage.kv.put('heardLedgers', next);
+    return entry;
+  }
+
+  private pendingInterruptedContext(): string {
+    const ledgers = this.heardLedgers();
+    const latest = ledgers.at(-1);
+    if (latest === undefined || !latest.interrupted) return '';
+    const consumedAt = this.ctx.storage.kv.get<number>('lastConsumedLedgerAt') ?? 0;
+    if (latest.at <= consumedAt) return '';
+    this.ctx.storage.kv.put('lastConsumedLedgerAt', latest.at);
+    const heardSummary = latest.heard.trim() === '' ? '[nothing before interruption]' : latest.heard.trim();
+    return `\n\n(Your previous reply was interrupted in ${latest.interruptLatencyMs}ms. The user only heard: "${heardSummary}". Do not assume they heard the rest.)`;
+  }
+
+  private async synthesizeAura(textToSpeak: string, speaker = 'luna'): Promise<{ audio: ArrayBuffer; contentType: string; ttsMs: number }> {
+    const t0 = Date.now();
+    const run = this.env.AI.run.bind(this.env.AI) as unknown as (
+      model: string,
+      input: Record<string, unknown>,
+      options?: Record<string, unknown>,
+    ) => Promise<Response>;
+    const ttsRes = await run(
+      '@cf/deepgram/aura-2-en',
+      { text: textToSpeak, speaker, encoding: 'mp3' },
+      { returnRawResponse: true },
+    );
+    const audio = await ttsRes.arrayBuffer();
+    const ttsMs = Date.now() - t0;
+    const contentType = ttsRes.headers.get('content-type') || 'audio/mpeg';
+    return { audio, contentType, ttsMs };
+  }
+
+  private async runFastVoiceTurn(transcript: string, speaker = 'luna'): Promise<{
+    turnId: string;
+    reply: string;
+    llmMs: number;
+    ttsMs: number;
+    audio: ArrayBuffer;
+    contentType: string;
+  }> {
+    const turnId = `voice-${crypto.randomUUID().slice(0, 8)}`;
+    const started = Date.now();
+    const history = this.ctx.storage.kv.get<{ role: 'user' | 'assistant'; content: string }[]>('voiceHistory') ?? [];
+    const interrupted = this.pendingInterruptedContext();
+    const nextHistory = [...history, { role: 'user' as const, content: `${transcript}${interrupted}` }].slice(-12);
+    const systemPrompt = [
+      'You are t2t, Jordan’s continuous voice partner running on his Cloudflare Durable Object.',
+      'Reply in one or two crisp spoken sentences. No markdown, no lists, no filler.',
+      'Be honest about what you know and do not fabricate tool actions.',
+    ].join(' ');
+    const tLlm = Date.now();
+    const run = this.env.AI.run.bind(this.env.AI) as unknown as (
+      model: string,
+      input: Record<string, unknown>,
+      options?: Record<string, unknown>,
+    ) => Promise<{ response?: string; choices?: { message?: { content?: string } }[] }>;
+    const llmRes = await run('@cf/meta/llama-3.1-8b-instruct-fast', {
+      messages: [{ role: 'system', content: systemPrompt }, ...nextHistory],
+      max_tokens: 72,
+      temperature: 0.4,
+    });
+    const llmMs = Date.now() - tLlm;
+    const reply = (llmRes?.response ?? llmRes?.choices?.[0]?.message?.content ?? 'Got it.').trim();
+    this.ctx.storage.kv.put('voiceHistory', [...nextHistory, { role: 'assistant' as const, content: reply }].slice(-20));
+    const { audio, contentType, ttsMs } = await this.synthesizeAura(reply, speaker);
+    this.saveRecord({
+      turnId,
+      startedAt: started,
+      endedAt: Date.now(),
+      input: transcript,
+      status: 'done',
+      reply,
+      tools: ['voice-ws:flux+aura-2'],
+      draws: [],
+      usd: 0,
+    });
+    return { turnId, reply, llmMs, ttsMs, audio, contentType };
+  }
+
+  private async handleVoiceWebSocket(request: Request): Promise<Response> {
+    if (request.headers.get('upgrade') !== 'websocket') {
+      return new Response('expected websocket', { status: 426 });
+    }
+    const url = new URL(request.url);
+    const speaker = url.searchParams.get('speaker') ?? 'luna';
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    server.accept();
+
+    const run = this.env.AI.run.bind(this.env.AI) as unknown as (
+      model: string,
+      input: Record<string, unknown>,
+      options?: Record<string, unknown>,
+    ) => Promise<Response & { webSocket?: WebSocket }>;
+
+    let fluxWs: WebSocket | undefined;
+    try {
+      const fluxResp = await run(
+        '@cf/deepgram/flux',
+        { encoding: 'linear16', sample_rate: '16000', eot_threshold: '0.7' },
+        { websocket: true },
+      );
+      fluxWs = fluxResp.webSocket;
+    } catch (error) {
+      server.send(JSON.stringify({ type: 'error', detail: `flux init failed: ${String(error)}` }));
+    }
+
+    let inFlight = false;
+    let suppressBargeUntil = 0;
+
+    const completeTranscript = async (transcript: string, mode: string) => {
+      if (!transcript || inFlight) return;
+      inFlight = true;
+      const tTurn = Date.now();
+      try {
+        const result = await this.runFastVoiceTurn(transcript, speaker);
+        const firstAudioMs = Date.now() - tTurn;
+        suppressBargeUntil = Date.now() + 1500;
+        server.send(result.audio);
+        server.send(
+          JSON.stringify({
+            type: 'voice_turn',
+            mode,
+            turnId: result.turnId,
+            transcript,
+            reply: result.reply,
+            llmMs: result.llmMs,
+            ttsMs: result.ttsMs,
+            firstAudioMs,
+            audioBytes: result.audio.byteLength,
+          }),
+        );
+      } catch (error) {
+        server.send(JSON.stringify({ type: 'error', detail: String(error) }));
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    if (fluxWs) {
+      fluxWs.accept();
+      server.send(JSON.stringify({ type: 'ready', stt: '@cf/deepgram/flux', tts: '@cf/deepgram/aura-2-en', speaker }));
+      fluxWs.addEventListener('message', (event) => {
+        if (typeof event.data !== 'string') return;
+        let msg: { type?: string; event?: string; transcript?: string };
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        const kind = msg.event ?? msg.type ?? '';
+        if (kind === 'StartOfTurn' && !inFlight && Date.now() > suppressBargeUntil) {
+          server.send(JSON.stringify({ type: 'barge_in', at: Date.now() }));
+          return;
+        }
+        if (kind === 'Update' && typeof msg.transcript === 'string' && msg.transcript.trim()) {
+          server.send(JSON.stringify({ type: 'interim', transcript: msg.transcript.trim() }));
+          return;
+        }
+        if (kind === 'EndOfTurn') {
+          const transcript = (msg.transcript ?? '').trim();
+          if (transcript) this.ctx.waitUntil(completeTranscript(transcript, 'ws_flux'));
+          return;
+        }
+        server.send(JSON.stringify({ type: 'flux_event', kind, raw: msg }));
+      });
+      fluxWs.addEventListener('close', (ce) => {
+        try {
+          server.send(JSON.stringify({ type: 'flux_closed', code: ce.code, reason: ce.reason }));
+        } catch {}
+      });
+    } else {
+      server.send(JSON.stringify({ type: 'ready', stt: 'unavailable', tts: '@cf/deepgram/aura-2-en', speaker }));
+    }
+
+    let audioBytesForwarded = 0;
+    let audioChunksForwarded = 0;
+    let lastBinaryKind = 'none';
+
+    server.addEventListener('message', (event) => {
+      if (typeof event.data !== 'string') {
+        lastBinaryKind = Object.prototype.toString.call(event.data);
+        const forwardBinary = async () => {
+          let payload: ArrayBuffer | ArrayBufferView | null = null;
+          if (event.data instanceof ArrayBuffer || ArrayBuffer.isView(event.data)) {
+            payload = event.data;
+          } else if (event.data && typeof (event.data as Blob).arrayBuffer === 'function') {
+            payload = await (event.data as Blob).arrayBuffer();
+          } else if (event.data && typeof (event.data as { byteLength?: number }).byteLength === 'number') {
+            payload = new Uint8Array(event.data as ArrayBuffer);
+          }
+          if (!payload) return;
+          try {
+            fluxWs?.send(payload);
+            audioBytesForwarded += payload.byteLength;
+            audioChunksForwarded += 1;
+          } catch (err) {
+            server.send(JSON.stringify({ type: 'flux_send_error', detail: String(err) }));
+          }
+        };
+        this.ctx.waitUntil(forwardBinary());
+        return;
+      }
+      try {
+        const parsed = JSON.parse(event.data) as { type?: string; text?: string; turnId?: string; generated?: string; heard?: string; interrupted?: boolean; interruptLatencyMs?: number; reason?: string };
+        if (parsed.type === 'end_of_speech') {
+          server.send(JSON.stringify({ type: 'audio_stats', chunks: audioChunksForwarded, bytes: audioBytesForwarded, kind: lastBinaryKind }));
+          try {
+            fluxWs?.send(JSON.stringify({ type: 'ForceEndTurn' }));
+          } catch (err) {
+            server.send(JSON.stringify({ type: 'flux_send_error', detail: String(err) }));
+          }
+        } else if (parsed.type === 'text_turn' && typeof parsed.text === 'string') {
+          this.ctx.waitUntil(completeTranscript(parsed.text.trim(), 'ws_text'));
+        } else if (parsed.type === 'heard_ledger' && typeof parsed.turnId === 'string') {
+          this.saveHeardLedger({
+            type: 'heard_ledger',
+            turnId: parsed.turnId,
+            generated: parsed.generated ?? '',
+            heard: parsed.heard ?? '',
+            interrupted: Boolean(parsed.interrupted),
+            interruptLatencyMs: parsed.interruptLatencyMs ?? 0,
+            reason: parsed.reason,
+          });
+        }
+      } catch {}
+    });
+
+    server.addEventListener('close', () => {
+      try {
+        fluxWs?.close();
+      } catch {}
+    });
+
+    return new Response(null, { status: 101, webSocket: client });
   }
 
   private windows(): AgentWindow[] {
@@ -633,8 +890,9 @@ export class Agent extends DurableObject<AgentEnv> {
           ? ''
           : `\n\n(Local MCP tools: ${this.catalog.map((entry) => `${entry.server}.${entry.name} — ${firstSentence(entry.description)}`).join('; ')})`;
       const recalled = this.recall(request.text);
+      const heardContext = this.pendingInterruptedContext();
       const submission = yield* pi('submit', () =>
-        conversation.submit({ type: 'input', content: `${request.text}${screen}${toolList}${recalled}`, requestId: request.turnId }, CONTEXT),
+        conversation.submit({ type: 'input', content: `${request.text}${screen}${toolList}${recalled}${heardContext}`, requestId: request.turnId }, CONTEXT),
       );
       const heartbeat = setInterval(() => this.broadcast({ type: 'tool', turnId: request.turnId, name: 'writing' }), 5000);
       const settled = yield* pi('wait', () => submission.wait(CONTEXT)).pipe(Effect.ensuring(Effect.sync(() => clearInterval(heartbeat))));
@@ -714,6 +972,37 @@ export class Agent extends DurableObject<AgentEnv> {
     if (url.pathname.endsWith('/turns')) {
       return new Response(encodeRecords(this.records().slice().reverse()), { headers: { 'content-type': 'application/json' } });
     }
+    if (url.pathname.endsWith('/heard-ledgers')) {
+      return Response.json({ ledgers: this.heardLedgers().slice().reverse() });
+    }
+    if (url.pathname.endsWith('/health')) {
+      return Response.json({
+        ok: true,
+        turns: this.records().length,
+        windows: this.windows().length,
+        heardLedgers: this.heardLedgers().length,
+        voicePipe: { stt: '@cf/deepgram/flux', tts: '@cf/deepgram/aura-2-en' },
+        gateway: this.gatewayStatus(),
+      });
+    }
+    if (url.pathname.endsWith('/tts')) {
+      if (request.method !== 'POST') return new Response('method not allowed', { status: 405 });
+      const body = (await request.json().catch(() => ({}))) as { text?: string; speaker?: string };
+      const textToSpeak = (body.text ?? '').trim();
+      if (!textToSpeak) return Response.json({ ok: false, error: 'text required' }, { status: 400 });
+      const { audio, contentType, ttsMs } = await this.synthesizeAura(textToSpeak, body.speaker ?? 'luna');
+      return new Response(audio, {
+        status: 200,
+        headers: {
+          'content-type': contentType,
+          'x-tts-ms': String(ttsMs),
+          'x-tts-engine': 'aura-2',
+        },
+      });
+    }
+    if (url.pathname.endsWith('/voice-ws')) {
+      return this.handleVoiceWebSocket(request);
+    }
     if (request.headers.get('upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
@@ -730,5 +1019,6 @@ export class Agent extends DurableObject<AgentEnv> {
     if (value.type === 'cancel') await Effect.runPromise(this.cancel(value.turnId));
     if (value.type === 'window_closed') this.saveWindows(this.windows().filter((entry) => entry.id !== value.id));
     if (value.type === 'mcp_result') this.pendingCalls.get(value.callId)?.({ ok: value.ok, text: value.text });
+    if (value.type === 'heard_ledger') this.saveHeardLedger(value);
   }
 }

@@ -6,13 +6,16 @@
 
   let bubble: HTMLElement | undefined = $state();
   let confirmCard: HTMLElement | undefined = $state();
+  let callPill: HTMLElement | undefined = $state();
 
   $effect(() => {
     void overlay.reply;
     void overlay.lastError;
     void overlay.phase;
     void overlay.confirm;
-    const rects = [bubble, confirmCard]
+    void overlay.call.active;
+    void overlay.call.muted;
+    const rects = [bubble, confirmCard, callPill]
       .map((element) => element?.getBoundingClientRect())
       .filter((rect): rect is DOMRect => rect !== undefined)
       .map((rect) => ({ x: rect.x, y: rect.y, w: rect.width, h: rect.height }));
@@ -75,6 +78,33 @@
   {:else}
     <div data-indicator class="absolute bottom-0 left-0 w-full">
       {#key indicatorStyle}<Indicator style={indicatorStyle} phase={overlay.phase} mode={overlay.mode} level={overlay.level} />{/key}
+    </div>
+  {/if}
+
+  {#if overlay.call.active}
+    <div
+      bind:this={callPill}
+      data-call-pill
+      class="pointer-events-auto absolute right-6 top-6 flex items-center gap-2.5 rounded-full bg-[#0b1118]/90 px-3.5 py-1.5 font-mono text-xs text-[#f7f9fb] shadow-xl ring-1 ring-white/15 backdrop-blur"
+    >
+      <span
+        class="h-2 w-2 rounded-full {overlay.call.muted ? 'bg-[#9baaba]' : overlay.call.speaking ? 'bg-[#f6821f]' : 'bg-[#63d5a2]'}"
+      ></span>
+      <span>{overlay.call.muted ? 'muted' : overlay.call.phase}</span>
+      <button
+        type="button"
+        class="rounded px-1.5 py-0.5 text-[11px] text-[#9baaba] hover:bg-white/10 hover:text-white"
+        onclick={() => shell({ command: 'callMute', muted: !overlay.call.muted })}
+      >
+        {overlay.call.muted ? 'unmute' : 'mute'}
+      </button>
+      <button
+        type="button"
+        class="rounded px-1.5 py-0.5 text-[11px] text-[#ff7d68] hover:bg-white/10"
+        onclick={() => shell({ command: 'callStop' })}
+      >
+        end
+      </button>
     </div>
   {/if}
 

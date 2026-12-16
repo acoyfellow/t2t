@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { machines, overlayMachine, mcpMachine, gatewayMachine, holdMachine, turnMachine, jobMachine, indicatorMachine, panelMachine, statsMachine } from './fsm.mjs';
+import { machines, overlayMachine, mcpMachine, gatewayMachine, holdMachine, turnMachine, jobMachine, indicatorMachine, panelMachine, statsMachine, callMachine } from './fsm.mjs';
 
 const cases = [
   [overlayMachine, 'idle', 'HOLD', 'listening'],
@@ -40,6 +40,14 @@ const cases = [
   [panelMachine, 'error', 'RETRY', 'loading'],
   [statsMachine, 'not-imported', 'IMPORT', 'imported'],
   [statsMachine, 'imported', 'IMPORT', 'imported'],
+  [callMachine, 'off', 'START', 'listening'],
+  [callMachine, 'listening', 'UTTERANCE', 'thinking'],
+  [callMachine, 'thinking', 'SPEAK', 'speaking'],
+  [callMachine, 'speaking', 'BARGE_IN', 'listening'],
+  [callMachine, 'listening', 'MUTE', 'muted'],
+  [callMachine, 'muted', 'UNMUTE', 'listening'],
+  [callMachine, 'muted', 'STOP', 'off'],
+  [callMachine, 'off', 'BARGE_IN', null],
 ];
 
 for (const [machine, state, event, expected] of cases) {

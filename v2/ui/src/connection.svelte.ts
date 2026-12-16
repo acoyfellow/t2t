@@ -4,6 +4,29 @@ import { type DrawShape, ServerFrameJson } from '../../shared/protocol';
 import { overlayMachine } from '../../shared/fsm.mjs';
 import { type ActionEvent, applyAction, hideIdle } from './cursors.svelte';
 
+type ShellHeardLedger = {
+  turnId: string;
+  generated: string;
+  heard: string;
+  interrupted: boolean;
+  interruptLatencyMs: number;
+  reason: string;
+};
+
+type CallState = {
+  active: boolean;
+  phase: string;
+  muted: boolean;
+  micActive: boolean;
+  speaking: boolean;
+  bargeInCount: number;
+  turnCount: number;
+  elapsedSeconds?: number;
+  lastInterruptLatencyMs?: number;
+  heardLedger?: ShellHeardLedger;
+  resumedFromToken?: string;
+};
+
 type ShellEvent =
   | { type: 'hold'; mode: 'dictate' | 'agent' }
   | { type: 'release'; mode: 'dictate' | 'agent' }
@@ -11,6 +34,11 @@ type ShellEvent =
   | { type: 'partial'; mode: 'dictate' | 'agent'; text: string }
   | { type: 'level'; value: number }
   | { type: 'speaking'; value: boolean }
+  | { type: 'callState'; value: CallState }
+  | { type: 'callUtterance'; text: string; screen: { width: number; height: number } }
+  | { type: 'heardLedger'; ledger: ShellHeardLedger }
+  | { type: 'bargeIn'; reason: string }
+  | { type: 'resumed'; token: string; message: string }
   | { type: 'settings'; value: Settings }
   | { type: 'windowClosed'; id: string }
   | { type: 'section'; value: string }
@@ -149,6 +177,15 @@ export const overlay = $state({
   transcript: [] as TranscriptLine[],
   trace: [] as TraceLine[],
   traceOpen: false,
+  call: {
+    active: false,
+    phase: 'off',
+    muted: false,
+    micActive: false,
+    speaking: false,
+    bargeInCount: 0,
+    turnCount: 0,
+  } as CallState,
 });
 
 const transcriptKey = 't2t.transcript';
@@ -296,7 +333,7 @@ const speakReadySentences = (final: boolean) => {
   if (cut <= 0) return;
   const chunk = pending.slice(0, cut).trim();
   spokenUpTo += cut;
-  if (chunk !== '') shell({ command: 'speakChunk', text: chunk });
+  if (chunk !== '') shell({ command: 'speakChunk', text: chunk, turnId: overlay.turnId });
 };
 
 const sendTurn = async (text: string, screen: { width: number; height: number }) => {
@@ -353,6 +390,46 @@ const receive = (event: ShellEvent) => {
   }
   if (event.type === 'speaking') {
     overlay.talking = event.value;
+    return;
+  }
+  if (event.type === 'callState') {
+    overlay.call = event.value;
+    return;
+  }
+  if (event.type === 'heardLedger') {
+    overlay.call = { ...overlay.call, heardLedger: event.ledger, lastInterruptLatencyMs: event.ledger.interrupted ? event.ledger.interruptLatencyMs : overlay.call.lastInterruptLatencyMs };
+    send({
+      type: 'heard_ledger',
+      turnId: event.ledger.turnId,
+      generated: event.ledger.generated,
+      heard: event.ledger.heard,
+      interrupted: event.ledger.interrupted,
+      interruptLatencyMs: event.ledger.interruptLatencyMs,
+      reason: event.ledger.reason,
+    });
+    return;
+  }
+  if (event.type === 'bargeIn') {
+    if (overlay.turnId !== '' && (overlay.phase === 'thinking' || overlay.phase === 'speaking')) {
+      send({ type: 'cancel', turnId: overlay.turnId });
+    }
+    overlay.activity = '';
+    if (overlay.phase !== 'idle') applyPhase('ESCAPE');
+    return;
+  }
+  if (event.type === 'resumed') {
+    overlay.reply = event.message;
+    remember({ mode: 'agent', role: 'agent', text: event.message });
+    return;
+  }
+  if (event.type === 'callUtterance') {
+    if (event.text.trim() === '') return;
+    remember({ mode: 'agent', role: 'you', text: event.text });
+    if (overlay.turnId !== '' && (overlay.phase === 'thinking' || overlay.phase === 'speaking')) {
+      send({ type: 'cancel', turnId: overlay.turnId });
+    }
+    if (overlay.phase === 'idle') applyPhase('HOLD');
+    sendTurn(event.text, event.screen);
     return;
   }
   if (event.type === 'stats') {

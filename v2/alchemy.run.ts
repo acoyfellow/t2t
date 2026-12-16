@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as Alchemy from 'alchemy';
 import * as Cloudflare from 'alchemy/Cloudflare';
@@ -6,9 +7,19 @@ import * as Effect from 'effect/Effect';
 import * as Redacted from 'effect/Redacted';
 import type { Agent } from './worker/src/agent.ts';
 
+const readSecretOr = (file: string, fallback: () => string) => {
+  const full = join(import.meta.dirname, '.secrets', file);
+  return existsSync(full) ? readFileSync(full, 'utf8').trim() : fallback();
+};
+
 const key = readFileSync(join(import.meta.dirname, '.secrets', 'key'), 'utf8').trim();
-const gatewayToken = readFileSync(join(import.meta.dirname, '.secrets', 'opencode.token'), 'utf8').trim();
-const gatewayUrl = readFileSync(join(import.meta.dirname, '.secrets', 'gateway.url'), 'utf8').trim();
+const gatewayUrl = readSecretOr('gateway.url', () => (process.env.LLM_GATEWAY_URL ?? '').trim());
+const gatewayToken = readSecretOr('opencode.token', () => {
+  if (process.env.LLM_GATEWAY_TOKEN) return process.env.LLM_GATEWAY_TOKEN.trim();
+  const accessApp = (process.env.LLM_GATEWAY_ACCESS_APP ?? gatewayUrl).trim();
+  if (!accessApp) throw new Error('Set .secrets/opencode.token or LLM_GATEWAY_TOKEN');
+  return execFileSync('cloudflared', ['access', 'token', '-app', accessApp], { encoding: 'utf8' }).trim();
+});
 
 export default Alchemy.Stack(
   't2t-v2',

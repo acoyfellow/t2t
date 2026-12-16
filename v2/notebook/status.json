@@ -1,0 +1,51 @@
+{
+  "state": "active",
+  "iteration": 2,
+  "northStar": "Turn t2t v2 into a continuous, interruptible background voice interface with streaming neural audio, hot-reloadable local policy, native Rune GPU HUD, and Keel-gated self-repair. t2t uses hand over MCP and never duplicates GUI actuation.",
+  "constraint": "Real macOS audio, background LSUIElement panels that never steal focus, real dev.coey.t2t codesign identity, real Cloudflare Durable Object and Workers AI, real Keel Ed25519 proofs, zero mocks.",
+  "falsifiable": "Continuous call mode never steals focus, streams 16 kHz PCM through @cf/deepgram/flux and @cf/deepgram/aura-2-en in <700 ms first audio, interrupts Aura-2 AVAudioPlayer <=100 ms with exact playedRatio, enforces hot-reloadable policy, renders a native Rune GPU HUD, and promotes/rolls back signed self-fixes via Keel.",
+  "proven": [
+    {
+      "claim": "no-focus-steal-background-agent",
+      "receipt": "notebook/receipts/convergence-gate-latest.json",
+      "detail": "LSUIElement=true; frontmost app unchanged before, during, and after call mode"
+    },
+    {
+      "claim": "aura-2-neural-tts-endpoint",
+      "receipt": "notebook/receipts/convergence-gate-latest.json",
+      "detail": "POST /agent/tts returns 200 audio/mpeg from @cf/deepgram/aura-2-en (21,744 bytes)"
+    },
+    {
+      "claim": "flux-and-aura-2-streaming-voice-ws",
+      "receipt": "notebook/receipts/convergence-gate-latest.json",
+      "detail": "GET /agent/voice-ws mode=ws_flux llmMs=141 ttsMs=529 firstAudioMs=670 mp3Bytes=3888"
+    },
+    {
+      "claim": "native-aura-2-av-audio-player-barge-in-and-ratio",
+      "receipt": "notebook/receipts/convergence-gate-latest.json",
+      "detail": "playing=true engine=aura-2 stopMs=11.15 playedRatio=0.145 heard=13/103"
+    },
+    {
+      "claim": "semantic-turn-taking-ambient-and-hot-policy",
+      "receipt": "notebook/receipts/convergence-gate-latest.json",
+      "detail": "standbyIgnored=true policyApplied=\"check the status\" via keeper.policy_apply"
+    },
+    {
+      "claim": "native-rust-anomalyco-rune-gpu-hud",
+      "receipt": "notebook/receipts/t2t-rune-hud-active-call.png",
+      "detail": "cargo test passes with zero warnings; Metal PNG snapshots active-call=49278B minimal=24836B self-fix=48793B"
+    },
+    {
+      "claim": "living-gate-8-of-8",
+      "receipt": "notebook/receipts/living-gate-latest.json",
+      "detail": "8/8 pass; signed self-fix, call resume, tampered Keel proof refusal, auto-rollback, 18/18 Keel chain entries valid"
+    }
+  ],
+  "unproven": [],
+  "disproven": [],
+  "openQuestions": [
+    "Authenticate ~/.spore/config.json to execute portable checks inside a live Spore Durable Object box.",
+    "Wire live /call-state and /health polling into v2/rune-hud so it can replace the WKWebView overlay while keeping t2t strictly separate from hand."
+  ],
+  "lastRunAt": "2026-12-16T11:20:00.000Z"
+}

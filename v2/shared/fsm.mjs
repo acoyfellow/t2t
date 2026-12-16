@@ -87,6 +87,17 @@ export const statsMachine = createMachine({
   },
 });
 
+export const callMachine = createMachine({
+  initial: 'off',
+  transitions: {
+    off: { START: 'listening' },
+    listening: { UTTERANCE: 'thinking', MUTE: 'muted', STOP: 'off', SPEAK: 'speaking' },
+    thinking: { SPEAK: 'speaking', DONE: 'listening', BARGE_IN: 'listening', MUTE: 'muted', STOP: 'off' },
+    speaking: { DONE: 'listening', BARGE_IN: 'listening', MUTE: 'muted', STOP: 'off' },
+    muted: { UNMUTE: 'listening', STOP: 'off' },
+  },
+});
+
 export const machines = {
   overlay: overlayMachine,
   mcp: mcpMachine,
@@ -97,4 +108,5 @@ export const machines = {
   indicator: indicatorMachine,
   panel: panelMachine,
   stats: statsMachine,
+  call: callMachine,
 };

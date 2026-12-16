@@ -26,9 +26,9 @@ final class OffscreenRecorder: NSObject, WKNavigationDelegate {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         webView = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: configuration)
-        host = NSWindow(
+        host = NSPanel(
             contentRect: CGRect(origin: CGPoint(x: -20000, y: -20000), size: size),
-            styleMask: [.borderless], backing: .buffered, defer: false
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
         )
         super.init()
         host.isReleasedWhenClosed = false

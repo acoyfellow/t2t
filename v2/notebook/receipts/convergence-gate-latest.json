@@ -1,0 +1,43 @@
+{
+  "at": "2026-12-16T11:17:23.020Z",
+  "passed": 6,
+  "total": 6,
+  "results": [
+    {
+      "id": "no-focus-steal",
+      "name": "T2T runs as LSUIElement background agent and never steals cursor focus",
+      "ok": true,
+      "detail": "LSUIElement=true frontmost before=\"Google Chrome\" during=\"Google Chrome\" after=\"Google Chrome\""
+    },
+    {
+      "id": "aura-2-tts",
+      "name": "DO /agent/tts synthesizes real @cf/deepgram/aura-2-en MP3",
+      "ok": true,
+      "detail": "status=200 bytes=21744 engine=aura-2 ttsMs=2467 wallMs=2824"
+    },
+    {
+      "id": "voice-ws-flux-aura",
+      "name": "DO /agent/voice-ws streams 16kHz PCM through Flux STT + fast LLM + Aura-2 MP3",
+      "ok": true,
+      "detail": "mode=ws_flux stt=@cf/deepgram/flux llmMs=141 ttsMs=529 firstAudioMs=670 mp3Bytes=3888 transcript=\"Hello. What is two plus two?\" reply=\"Four.\""
+    },
+    {
+      "id": "native-aura-barge-in",
+      "name": "native T2T Speaker plays Aura-2 via AVAudioPlayer, stops <=100ms, and computes exact playedRatio",
+      "ok": true,
+      "detail": "playing=true engine=aura-2 stopMs=11.15 ratio=0.145 heard=13/103"
+    },
+    {
+      "id": "ambient-and-hot-policy",
+      "name": "semantic turn-taking, standby wake-latch, and hot-reloadable t2t.config.mjs policy pass live",
+      "ok": true,
+      "detail": "standbyIgnored=true policyApplied=\"check the status\" hexLocal=false"
+    },
+    {
+      "id": "rune-gpu-hud",
+      "name": "native Rust + anomalyco/rune GPU HUD passes unit tests and renders headless Metal PNGs",
+      "ok": true,
+      "detail": "active-call=49278B minimal=24836B self-fix=48793B"
+    }
+  ]
+}

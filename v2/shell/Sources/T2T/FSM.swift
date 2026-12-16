@@ -38,4 +38,18 @@ enum FSM {
         default: return nil
         }
     }
+
+    static func callNext(_ state: String, _ event: String) -> String? {
+        switch (state, event) {
+        case ("off", "START"): return "listening"
+        case ("listening", "UTTERANCE"): return "thinking"
+        case ("listening", "SPEAK"), ("thinking", "SPEAK"): return "speaking"
+        case ("listening", "MUTE"), ("thinking", "MUTE"), ("speaking", "MUTE"): return "muted"
+        case ("thinking", "DONE"), ("speaking", "DONE"): return "listening"
+        case ("thinking", "BARGE_IN"), ("speaking", "BARGE_IN"): return "listening"
+        case ("muted", "UNMUTE"): return "listening"
+        case ("listening", "STOP"), ("thinking", "STOP"), ("speaking", "STOP"), ("muted", "STOP"): return "off"
+        default: return nil
+        }
+    }
 }

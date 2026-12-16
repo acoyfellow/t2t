@@ -8,7 +8,9 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp shell/.build/release/T2T "$APP/Contents/MacOS/T2T"
 cp shell/Resources/AppIcon.icns shell/Resources/mark.svg shell/Resources/logo.svg "$APP/Contents/Resources/"
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+REV="${T2T_REVISION:-$(git rev-parse --short HEAD 2>/dev/null || echo unknown)}"
+BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -19,6 +21,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>2.0.0</string>
 <key>CFBundleVersion</key><string>1</string>
+<key>T2TRevision</key><string>$REV</string>
+<key>T2TBuiltAt</key><string>$BUILT_AT</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>t2t records your voice while you hold Fn.</string>

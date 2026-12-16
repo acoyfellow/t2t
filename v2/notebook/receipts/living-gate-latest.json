@@ -1,0 +1,110 @@
+{
+  "at": "2026-12-16T11:18:31.420Z",
+  "passed": 8,
+  "total": 8,
+  "results": [
+    {
+      "id": "live-shell-health",
+      "name": "live shell /health reports signed permissions and revision",
+      "ok": true,
+      "detail": "ok=true rev=f39ed1e pid=15688 keys=true"
+    },
+    {
+      "id": "continuous-call-barge-in-and-heard-ledger",
+      "name": "continuous call mode interrupts speech <=100ms, stores heard ledger in DO, and completes live turn",
+      "ok": true,
+      "detail": "started=true stopMs=0.06 heard=0/193 doLedger=true turn=done"
+    },
+    {
+      "id": "mute-stops-mic-capture",
+      "name": "call mute physically stops mic capture while preserving call; call stop exits cleanly",
+      "ok": true,
+      "detail": "mutedMic=false stoppedActive=false stoppedMic=false"
+    },
+    {
+      "id": "keeper-mcp-live-roundtrip",
+      "name": "keeper MCP server connects via t2t MCP host and runs self_inspect",
+      "ok": true,
+      "detail": "state=connected tools=self_inspect,self_fix,self_rollback,self_snapshot,self_history,policy_status,policy_apply chainOk=true"
+    },
+    {
+      "id": "keel-refuses-tampered-proof",
+      "name": "Keel refuses tampered Ed25519 proof before touching live T2T.app",
+      "ok": true,
+      "detail": "refused=true reason=\"signature does not verify\" digestUnchanged=true chainOk=true"
+    },
+    {
+      "id": "verified-self-fix-signed-restart-and-call-resume",
+      "name": "self-fix builds in isolated worktree, passes Keel signed proof, keeps cert, restarts, and resumes active call",
+      "ok": true,
+      "detail": "promoted=true sigSame=true probe=probe-mxq1dp79 callResumed=true spore=https://spore.customer0.dev reachable (HTTP 200); local ~/.spore/config.json token not set, ran portable checks locally"
+    },
+    {
+      "id": "broken-candidate-auto-rollback",
+      "name": "candidate that fails live /health automatically rolls back to known-good T2T.app",
+      "ok": true,
+      "detail": "rolledBack=true restoredDigestMatch=true liveOk=true chainOk=true"
+    },
+    {
+      "id": "keel-decision-chain-valid",
+      "name": "Keel hash-chained decision log verifies end-to-end",
+      "ok": true,
+      "detail": "count=18 ok=true"
+    }
+  ],
+  "self": {
+    "health": {
+      "speaking": false,
+      "revision": "fix-probe-mxq1dp79",
+      "builtAt": "2026-12-16T11:18:05Z",
+      "callPhase": "off",
+      "ok": true,
+      "ambientMode": "active",
+      "ttsEngine": "aura-2",
+      "resumedFromToken": "aac5d898-8f0",
+      "keys": true,
+      "inputMonitoring": true,
+      "accessibility": true,
+      "callActive": false,
+      "selfFixProbe": "probe-mxq1dp79",
+      "bundlePath": "/Applications/T2T.app",
+      "uptimeSeconds": 1,
+      "micActive": false,
+      "pid": 21824
+    },
+    "callState": {
+      "bargeInCount": 0,
+      "speaking": false,
+      "muted": false,
+      "audioPlaying": false,
+      "active": false,
+      "resumedFromToken": "aac5d898-8f0",
+      "phase": "off",
+      "micActive": false,
+      "turnCount": 0,
+      "ambientMode": "active"
+    },
+    "liveBinarySha256": "02ffffc8499c16fa96a080c45b7f41dfb20100ad35cb5f1e5d145a91508eef47",
+    "liveSignature": "designated => identifier \"dev.coey.t2t\" and certificate leaf = H\"2ec9bcf38da486a12a23b3983633aef1c5ce0a7b\"",
+    "knownGood": {
+      "revision": "f39ed1e",
+      "bundlePath": "/Users/jcoeyman/cloudflare/t2t/.wt-v2/v2/.tmp/keeper/known-good/T2T.app",
+      "binarySha256": "02ffffc8499c16fa96a080c45b7f41dfb20100ad35cb5f1e5d145a91508eef47",
+      "signature": "designated => identifier \"dev.coey.t2t\" and certificate leaf = H\"2ec9bcf38da486a12a23b3983633aef1c5ce0a7b\"",
+      "capturedAt": "2026-12-16T11:18:08.011Z"
+    },
+    "current": {
+      "revision": "fix-probe-mxq1dp79",
+      "bundlePath": "/Users/jcoeyman/cloudflare/t2t/.wt-v2/v2/dist/T2T.app",
+      "binarySha256": "02ffffc8499c16fa96a080c45b7f41dfb20100ad35cb5f1e5d145a91508eef47",
+      "signature": "designated => identifier \"dev.coey.t2t\" and certificate leaf = H\"2ec9bcf38da486a12a23b3983633aef1c5ce0a7b\"",
+      "promotedAt": "2026-12-16T11:18:07.886Z",
+      "proofKeyId": "1f9888a46135e06e"
+    },
+    "keelChain": {
+      "ok": true,
+      "count": 18,
+      "brokenIndex": null
+    }
+  }
+}
