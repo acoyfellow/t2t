@@ -30,15 +30,68 @@ final class Dictation {
     var isCapturing: Bool { activeCapture != nil }
 
     var pauseSeconds: Double {
-        let saved = UserDefaults.standard.object(forKey: "pastePauseSeconds") as? Double ?? 0.55
+        let saved = UserDefaults.standard.object(forKey: "pastePauseSeconds") as? Double ?? 0.38
         return min(max(saved, 0.2), 3.0)
     }
-    private var minimumSegmentSeconds: Double { max(0.6, pauseSeconds * 2) }
-    private let maximumSegmentSeconds = 12.0
+    private var minimumSegmentSeconds: Double { max(0.55, pauseSeconds * 1.8) }
+    private let maximumSegmentSeconds = 10.0
+
+    let whisperServer = WhisperServer()
+    let translator = Translator()
+    private(set) var lastSttMs: Double = 0
+    private(set) var lastTranslateMs: Double = 0
+    private(set) var lastDetectedLanguage = "auto"
+    private(set) var lastTranslateMode = "none"
+    private(set) var lastTranslateModel = "none"
 
     private let whisper = ProcessInfo.processInfo.environment["T2T_WHISPER"] ?? "/opt/homebrew/bin/whisper-cli"
     private let model = ProcessInfo.processInfo.environment["T2T_WHISPER_MODEL"]
-        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/whisper/ggml-base.en.bin").path
+        ?? WhisperServer.resolveModelPath()
+
+    var translateEnabled: Bool {
+        UserDefaults.standard.object(forKey: "translateEnabled") as? Bool ?? true
+    }
+
+    var targetLanguage: String {
+        UserDefaults.standard.string(forKey: "targetLanguage") ?? "en"
+    }
+
+    func startServices(agentBase: URL?, apiKey: String?) {
+        whisperServer.log = { [weak self] line in self?.log(line) }
+        whisperServer.start()
+        if let agentBase, let apiKey {
+            translator.configure(agentBase: agentBase, key: apiKey)
+            translator.prewarm()
+        }
+    }
+
+    func stopServices() {
+        whisperServer.stop()
+    }
+
+    func transcribeFileSync(_ wav: URL) -> [String: Any] {
+        let stt = runSttFile(wav, server: whisperServer, whisper: whisper, model: model)
+        let cleanedRaw = cleanSegment(stt.text)
+        let tr = translator.process(cleanedRaw, detectedLanguage: stt.detectedLanguage, targetLanguage: targetLanguage, enabled: translateEnabled)
+        lastSttMs = stt.sttMs
+        lastTranslateMs = tr.translateMs
+        lastDetectedLanguage = stt.detectedLanguage
+        lastTranslateMode = tr.mode
+        lastTranslateModel = tr.model
+        return [
+            "ok": stt.status == 0,
+            "raw": cleanedRaw,
+            "text": tr.text,
+            "detectedLanguage": stt.detectedLanguage,
+            "engine": stt.engine,
+            "mode": tr.mode,
+            "model": tr.model,
+            "sttMs": stt.sttMs,
+            "translateMs": tr.translateMs,
+            "totalMs": ((stt.sttMs + tr.translateMs) * 10).rounded() / 10,
+            "error": stt.error,
+        ]
+    }
 
     func start() throws {
         continuousMode = false
@@ -72,6 +125,7 @@ final class Dictation {
 
     private func beginCapture(continuous: Bool) throws {
         teardownCapture()
+        translator.prewarm()
         session += 1
         meter.reset()
         recorder.reset()
@@ -150,10 +204,10 @@ final class Dictation {
             bargeInFrames = 0
             return
         }
-        let threshold = max(noiseFloor * 5.0, 0.035)
+        let threshold = max(noiseFloor * 6.0, 0.09)
         if meter.current > threshold {
             bargeInFrames += 1
-            if bargeInFrames >= 2 {
+            if bargeInFrames >= 5 {
                 bargeInFrames = 0
                 onBargeIn()
             }
@@ -216,23 +270,36 @@ final class Dictation {
         guard spoke || final, samples.count > 16000 / 4 else { return }
         let whisper = self.whisper
         let model = self.model
+        let server = self.whisperServer
+        let translator = self.translator
+        let doTranslate = self.translateEnabled
+        let targetLang = self.targetLanguage
         let previous = pending
         let current = session
         let isContinuous = continuousMode
         pending = Task {
             await previous?.value
-            let started = Date()
-            let text = await Task.detached { transcribeSamples(samples, whisper: whisper, model: model) }.value
+            let outcome = await Task.detached {
+                let stt = runSttSamples(samples, server: server, whisper: whisper, model: model)
+                let cleanedRaw = cleanSegment(stt.text)
+                let tr = translator.process(cleanedRaw, detectedLanguage: stt.detectedLanguage, targetLanguage: targetLang, enabled: doTranslate)
+                return (stt, cleanedRaw, tr)
+            }.value
             guard current == self.session else { return }
-            self.log("segment \(String(format: "%.1f", Double(samples.count) / 16000))s → \(String(format: "%.2f", Date().timeIntervalSince(started)))s exit=\(text.status) \(text.error.prefix(120))")
-            let cleaned = cleanSegment(text.text)
-            guard !cleaned.isEmpty else { return }
+            let (stt, _, tr) = outcome
+            self.lastSttMs = stt.sttMs
+            self.lastTranslateMs = tr.translateMs
+            self.lastDetectedLanguage = stt.detectedLanguage
+            self.lastTranslateMode = tr.mode
+            self.lastTranslateModel = tr.model
+            self.log("segment \(String(format: "%.1f", Double(samples.count) / 16000))s lang=\(stt.detectedLanguage) stt=\(String(format: "%.0f", stt.sttMs))ms tr=\(String(format: "%.0f", tr.translateMs))ms (\(tr.mode)) exit=\(stt.status) \(stt.error.prefix(120))")
+            guard !tr.text.isEmpty else { return }
             if isContinuous {
-                self.onCallUtterance(cleaned)
+                self.onCallUtterance(tr.text)
                 return
             }
-            self.pieces.append(cleaned)
-            self.onSegment(self.pieces.count == 1 ? cleaned : " " + cleaned)
+            self.pieces.append(tr.text)
+            self.onSegment(self.pieces.count == 1 ? tr.text : " " + tr.text)
         }
     }
 
@@ -300,6 +367,32 @@ nonisolated func cleanSegment(_ text: String) -> String {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let noise: Set<String> = ["", "you", "you.", "thank you.", "thanks for watching!", "(silence)", "[silence]", "[blank_audio]"]
     return noise.contains(trimmed.lowercased()) ? "" : trimmed
+}
+
+nonisolated func runSttSamples(_ samples: [Float], server: WhisperServer, whisper: String, model: String) -> SttOutcome {
+    let wav = FileManager.default.temporaryDirectory.appendingPathComponent("t2t-\(UUID().uuidString).wav")
+    do { try writeWav(samples, to: wav) } catch {
+        return SttOutcome(text: "", detectedLanguage: "unknown", sttMs: 0, engine: "wav-error", status: -1, error: "wav write failed: \(error)")
+    }
+    defer { try? FileManager.default.removeItem(at: wav) }
+    return runSttFile(wav, server: server, whisper: whisper, model: model)
+}
+
+nonisolated func runSttFile(_ wav: URL, server: WhisperServer, whisper: String, model: String) -> SttOutcome {
+    if let warm = server.transcribe(wav: wav), warm.status == 0 {
+        return warm
+    }
+    let started = CFAbsoluteTimeGetCurrent()
+    let fallback = transcribe(whisper: whisper, model: model, wav: wav)
+    let ms = ((CFAbsoluteTimeGetCurrent() - started) * 1000.0 * 10).rounded() / 10
+    return SttOutcome(
+        text: fallback.text,
+        detectedLanguage: "auto",
+        sttMs: ms,
+        engine: "whisper-cli",
+        status: fallback.status,
+        error: fallback.error
+    )
 }
 
 nonisolated func transcribeSamples(_ samples: [Float], whisper: String, model: String) -> WhisperResult {

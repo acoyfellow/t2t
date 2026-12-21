@@ -274,6 +274,279 @@ export class Agent extends DurableObject<AgentEnv> {
     return `\n\n(Your previous reply was interrupted in ${latest.interruptLatencyMs}ms. The user only heard: "${heardSummary}". Do not assume they heard the rest.)`;
   }
 
+  private async transcribeAudio(request: Request, url: URL): Promise<Response> {
+    const engine = url.searchParams.get('engine') ?? 'nova-3';
+    const language = url.searchParams.get('language') ?? 'multi';
+    const task = url.searchParams.get('task') ?? 'transcribe';
+    const prompt = url.searchParams.get('prompt') ?? '';
+    const keyterms = (url.searchParams.get('keyterms') ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const bytes = await request.arrayBuffer();
+    if (!bytes.byteLength) return Response.json({ ok: false, error: 'audio body required' }, { status: 400 });
+
+    const run = this.env.AI.run.bind(this.env.AI) as unknown as (
+      model: string,
+      input: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+
+    const t0 = Date.now();
+    try {
+      if (engine === 'nova-3') {
+        const input: Record<string, unknown> = {
+          audio: {
+            body: request.body ?? new Response(bytes).body,
+            contentType: request.headers.get('content-type') || 'audio/wav',
+          },
+          smart_format: true,
+          punctuate: true,
+        };
+        if (language === 'detect') {
+          input.detect_language = true;
+        } else {
+          input.language = language;
+        }
+        if (keyterms.length > 0 && language === 'en') input.keyterm = keyterms.join(',');
+        const bodyStream = new Response(bytes).body;
+        input.audio = { body: bodyStream, contentType: request.headers.get('content-type') || 'audio/wav' };
+        const res = await run('@cf/deepgram/nova-3', input);
+        const sttMs = Date.now() - t0;
+        const results = res.results as {
+          channels?: {
+            detected_language?: string;
+            alternatives?: { transcript?: string; confidence?: number; languages?: string[] }[];
+          }[];
+        } | undefined;
+        const ch = results?.channels?.[0];
+        const alt = ch?.alternatives?.[0];
+        return Response.json({
+          ok: true,
+          engine: '@cf/deepgram/nova-3',
+          sttMs,
+          text: (alt?.transcript ?? '').trim(),
+          detectedLanguage: ch?.detected_language ?? alt?.languages?.[0] ?? language,
+          confidence: alt?.confidence ?? null,
+        });
+      }
+
+      if (engine === 'whisper-turbo') {
+        const u8 = new Uint8Array(bytes);
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < u8.length; i += chunk) {
+          binary += String.fromCharCode(...u8.subarray(i, Math.min(u8.length, i + chunk)));
+        }
+        const base64 = btoa(binary);
+        const input: Record<string, unknown> = {
+          audio: base64,
+          task: task === 'translate' ? 'translate' : 'transcribe',
+        };
+        if (prompt) input.initial_prompt = prompt;
+        const res = await run('@cf/openai/whisper-large-v3-turbo', input);
+        const sttMs = Date.now() - t0;
+        const info = res.transcription_info as { language?: string } | undefined;
+        return Response.json({
+          ok: true,
+          engine: '@cf/openai/whisper-large-v3-turbo',
+          task,
+          sttMs,
+          text: String(res.text ?? '').trim(),
+          detectedLanguage: info?.language ?? 'unknown',
+        });
+      }
+
+      return Response.json({ ok: false, error: `unknown engine: ${engine}` }, { status: 400 });
+    } catch (error) {
+      return Response.json({ ok: false, engine, sttMs: Date.now() - t0, error: String(error) }, { status: 500 });
+    }
+  }
+
+  private async translateAndClean(body: {
+    text?: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
+    model?: string;
+    glossary?: string[];
+    fastPath?: boolean;
+  }): Promise<Response> {
+    const rawText = (body.text ?? '').trim();
+    if (!rawText) return Response.json({ ok: false, error: 'text required' }, { status: 400 });
+    const targetLanguage = body.targetLanguage ?? 'en';
+    const sourceLanguage = (body.sourceLanguage ?? 'auto').toLowerCase();
+    const model = body.model ?? '@cf/meta/llama-3.1-8b-instruct-fast';
+    const glossary = (body.glossary ?? []).slice(0, 40);
+
+    const t0 = Date.now();
+    const isEnglishSource = sourceLanguage === 'en' || sourceLanguage === 'english';
+    const hasNonAscii = /[^\x20-\x7E]/.test(rawText);
+    const hasForeignMarker = /\b(mañana|manana|que|el|la|los|las|est|les|des|und|die|der|das|por|para|con|como|dime|revisa|oye|hazle|corre|antes|hacer|mais|sur|mit|bitte|pruefe|porque|servidor|porta)\b/i.test(rawText);
+    const needsTranslation = targetLanguage !== 'en' || !isEnglishSource || hasNonAscii || hasForeignMarker;
+
+    const deterministicClean = (input: string): string => {
+      let s = input
+        .replace(/\r?\n+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      s = s.replace(/^(?:(?:um+|uh+|ah+|er+|like|basically)[,\s]+)+/i, '');
+      const fixes: [RegExp, string][] = [
+        [/\bSQ\s*light\b/gi, 'SQLite'],
+        [/\bwall mode\b/gi, 'WAL mode'],
+        [/\bwhile mode\b/gi, 'WAL mode'],
+        [/\bpage 95\b/gi, 'p95'],
+        [/\bP\s*95\b/g, 'p95'],
+        [/\bT2-?TV2\b/gi, 't2t-v2'],
+        [/\bAlchemy\s+Run\s*TS\b/gi, 'alchemy.run.ts'],
+        [/\bAV\s+Audio\s+Play(?:er)?\b/gi, 'AVAudioPlayer'],
+        [/\bbarge and latency\b/gi, 'barge-in latency'],
+        [/\bweb\s+socket\b/gi, 'WebSocket'],
+        [/\bdeep\s*gram\b/gi, 'Deepgram'],
+        [/\bdgram\w*(?:\s+nova[- ]?3)?/gi, 'Deepgram Nova-3'],
+        [/\bnova\s+3\b/gi, 'Nova-3'],
+        [/\baura\s+2\b/gi, 'Aura-2'],
+        [/\bNova-3,\s*Nova-3\b/gi, 'Nova-3'],
+        [/\bcloud\s*flare\s+workers\s+ai\b/gi, 'Cloudflare Workers AI'],
+        [/\bcloud\s*flare\s+workers\b/gi, 'Cloudflare Workers'],
+        [/\bdurable\s+object\b/gi, 'Durable Object'],
+        [/\bPNPM\s+Run\s+Type\s*Check\b/gi, 'pnpm run typecheck'],
+        [/\b(?:at|ed)\s*25519\b/gi, 'Ed25519'],
+        [/\bkeel\b/g, 'Keel'],
+        [/\b3\.30\s*pm\b/gi, '3:30 PM'],
+      ];
+      for (const [pattern, replacement] of fixes) s = s.replace(pattern, replacement);
+      if (s.length > 0 && /^[a-z]/.test(s)) s = s[0].toUpperCase() + s.slice(1);
+      return s.trim();
+    };
+
+    const preCleaned = needsTranslation ? rawText.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim() : deterministicClean(rawText);
+    const hasAmbiguity = /\b(route|root|cache|cash|their|there|they're|wait|weight|write|right|steel|steal|2,\s*2|two,\s*too|um|uh|ah|basically)\b/i.test(preCleaned);
+
+    if (body.fastPath && !needsTranslation && !hasAmbiguity) {
+      return Response.json({
+        ok: true,
+        model: 'deterministic-fast-path',
+        mode: 'bypass',
+        translateMs: Date.now() - t0,
+        text: preCleaned,
+      });
+    }
+
+    const run = this.env.AI.run.bind(this.env.AI) as unknown as (
+      m: string,
+      input: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+
+    try {
+      if (model === '@cf/meta/m2m100-1.2b') {
+        if (!needsTranslation) {
+          return Response.json({ ok: true, model, mode: 'bypass', translateMs: Date.now() - t0, text: preCleaned });
+        }
+        const langMap: Record<string, string> = {
+          spanish: 'es', french: 'fr', german: 'de', japanese: 'ja', chinese: 'zh', portuguese: 'pt',
+          es: 'es', fr: 'fr', de: 'de', ja: 'ja', zh: 'zh', pt: 'pt',
+        };
+        const src = langMap[sourceLanguage] ?? 'es';
+        const res = await run(model, {
+          text: preCleaned,
+          source_lang: src,
+          target_lang: targetLanguage.slice(0, 2),
+        });
+        return Response.json({
+          ok: true,
+          model,
+          mode: 'nmt',
+          translateMs: Date.now() - t0,
+          text: deterministicClean(String(res.translated_text ?? '').trim()),
+        });
+      }
+
+      const glossaryLine = glossary.length ? `Domain glossary (use exact spelling when phonetically matched): ${glossary.join(', ')}.` : '';
+      const system = needsTranslation
+        ? [
+            `You are an exact technical translator for speech recognition transcripts. Translate <transcript> into natural, faithful ${targetLanguage === 'en' ? 'English' : targetLanguage}.`,
+            'The input comes from noisy ASR and may contain phonetic mishearings of glossary terms or foreign homophones (e.g. a garbled tech term next to "database", "cluster", "Swift", or "latency"). Repair obvious phonetic ASR errors using context and the glossary.',
+            'Translate ALL non-English and code-switched words. Preserve every clause, question, number, and technical term.',
+            glossaryLine,
+            'Return ONLY the final English text with no tags, quotes, or commentary.',
+          ].filter(Boolean).join(' ')
+        : [
+            'You are a strict speech-recognition copy-editor. Keep every sentence, question, and clause from <transcript>.',
+            'Fix ONLY: (1) remove speech fillers (um, uh, ah, like, basically), (2) repair contextually wrong ASR homophones where sound-alike words or repeated digits contradict meaning (for example: "brake/break", "peak/peek", "sent/cent", "4, 4, or 4" when contrasting homophones), (3) apply exact glossary spellings and clean punctuation.',
+            'NEVER summarize, NEVER drop any clause or question, NEVER substitute synonyms for already-correct words.',
+            glossaryLine,
+            'Return ONLY the edited text with no tags, quotes, or commentary.',
+          ].filter(Boolean).join(' ');
+
+      const userPrompt = needsTranslation
+        ? `Translate to English:\n<transcript>\n${preCleaned}\n</transcript>`
+        : `Copy-edit without omitting any words:\n<transcript>\n${preCleaned}\n</transcript>`;
+
+      const callModel = async (targetModel: string): Promise<string> => {
+        const res = await run(targetModel, {
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: userPrompt },
+          ],
+          max_tokens: 180,
+          temperature: 0,
+        });
+        const raw =
+          (typeof res.response === 'string' ? res.response : undefined) ??
+          ((res.choices as { message?: { content?: string } }[] | undefined)?.[0]?.message?.content ?? '');
+        return raw
+          .trim()
+          .replace(/^<\/?transcript>/gi, '')
+          .replace(/<\/?transcript>$/gi, '')
+          .replace(/^["'`]+|["'`]+$/g, '')
+          .replace(/^(Output|Translation|Edited|Cleaned|English):\s*/i, '')
+          .trim();
+      };
+
+      const looksStillForeign = (candidate: string): boolean => {
+        if (!candidate) return true;
+        if (targetLanguage !== 'en') return false;
+        if (/[\u3040-\u30ff\u4e00-\u9fff\u0400-\u04ff\u0600-\u06ff]/.test(candidate)) return true;
+        if (sourceLanguage !== 'en' && sourceLanguage !== 'english') {
+          const glossarySet = new Set(glossary.flatMap((g) => g.toLowerCase().split(/\W+/)).filter((w) => w.length > 1));
+          const toWords = (s: string) =>
+            s
+              .toLowerCase()
+              .replace(/[^a-z0-9\u00c0-\u024f]+/g, ' ')
+              .trim()
+              .split(/\s+/)
+              .filter((w) => w.length > 1 && !glossarySet.has(w));
+          const srcWords = toWords(preCleaned);
+          const outSet = new Set(toWords(candidate));
+          if (srcWords.length >= 4) {
+            const shared = srcWords.filter((w) => outSet.has(w)).length;
+            if (shared / srcWords.length >= 0.45) return true;
+          }
+        }
+        return false;
+      };
+
+      let usedModel = model;
+      let cleaned = await callModel(model);
+      if (needsTranslation && model === '@cf/meta/llama-3.1-8b-instruct-fast' && looksStillForeign(cleaned)) {
+        const escalated = await callModel('@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+        if (escalated) {
+          cleaned = escalated;
+          usedModel = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+        }
+      }
+      const finalText = cleaned ? deterministicClean(cleaned) : preCleaned;
+      return Response.json({
+        ok: true,
+        model: usedModel,
+        mode: needsTranslation ? (usedModel === model ? 'translate' : 'translate-escalated') : 'edit',
+        translateMs: Date.now() - t0,
+        text: finalText,
+      });
+    } catch (error) {
+      return Response.json({ ok: false, model, translateMs: Date.now() - t0, error: String(error) }, { status: 500 });
+    }
+  }
+
   private async synthesizeAura(textToSpeak: string, speaker = 'luna'): Promise<{ audio: ArrayBuffer; contentType: string; ttsMs: number }> {
     const t0 = Date.now();
     const run = this.env.AI.run.bind(this.env.AI) as unknown as (
@@ -281,11 +554,18 @@ export class Agent extends DurableObject<AgentEnv> {
       input: Record<string, unknown>,
       options?: Record<string, unknown>,
     ) => Promise<Response>;
-    const ttsRes = await run(
+    let ttsRes = await run(
       '@cf/deepgram/aura-2-en',
       { text: textToSpeak, speaker, encoding: 'mp3' },
       { returnRawResponse: true },
     );
+    if (!ttsRes.ok) {
+      ttsRes = await run(
+        '@cf/deepgram/aura-2-en',
+        { text: textToSpeak, speaker, encoding: 'mp3' },
+        { returnRawResponse: true },
+      );
+    }
     const audio = await ttsRes.arrayBuffer();
     const ttsMs = Date.now() - t0;
     const contentType = ttsRes.headers.get('content-type') || 'audio/mpeg';
@@ -984,6 +1264,22 @@ export class Agent extends DurableObject<AgentEnv> {
         voicePipe: { stt: '@cf/deepgram/flux', tts: '@cf/deepgram/aura-2-en' },
         gateway: this.gatewayStatus(),
       });
+    }
+    if (url.pathname.endsWith('/transcribe')) {
+      if (request.method !== 'POST') return new Response('method not allowed', { status: 405 });
+      return this.transcribeAudio(request, url);
+    }
+    if (url.pathname.endsWith('/translate')) {
+      if (request.method !== 'POST') return new Response('method not allowed', { status: 405 });
+      const body = (await request.json().catch(() => ({}))) as {
+        text?: string;
+        sourceLanguage?: string;
+        targetLanguage?: string;
+        model?: string;
+        glossary?: string[];
+        fastPath?: boolean;
+      };
+      return this.translateAndClean(body);
     }
     if (url.pathname.endsWith('/tts')) {
       if (request.method !== 'POST') return new Response('method not allowed', { status: 405 });

@@ -17,6 +17,7 @@ final class App: NSObject, NSApplicationDelegate {
     private let control = Control()
     private let speaker = Speaker()
     private let launchedAt = Date()
+    private var latencyActivity: NSObjectProtocol?
     private let mcpHost = McpHost()
     private let outputMute = OutputMute()
     private let gateway = GatewayToken()
@@ -48,6 +49,10 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         trimLog()
         NSApp.setActivationPolicy(.accessory)
+        latencyActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: "T2T real-time speech and translation pipeline"
+        )
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = App.menuBarMark()
         let menu = NSMenu()
@@ -149,7 +154,7 @@ final class App: NSObject, NSApplicationDelegate {
         dictation.log = { [weak self] line in self?.log(line) }
         dictation.onSegment = { [weak self] piece in self?.segmentReady(piece) }
         dictation.onLevel = { [weak self] level in self?.bridge.emit(["type": "level", "value": level]) }
-        dictation.isSpeakingProvider = { [weak self] in self?.speaker.speaking ?? false }
+        dictation.isSpeakingProvider = { [weak self] in self?.speaker.audioPlaying ?? false }
         dictation.onBargeIn = { [weak self] in _ = self?.triggerBargeIn(reason: "acoustic", utterance: nil) }
         dictation.onCallUtterance = { [weak self] text in self?.deliverCallUtterance(text) }
         let inputMonitoring = Keys.inputMonitoringGranted(prompt: true)
@@ -170,10 +175,13 @@ final class App: NSObject, NSApplicationDelegate {
             let agentURL = URL(string: UserDefaults.standard.string(forKey: "agentURL") ?? "https://t2t-v2.customer0.dev")!
             speaker.ttsBaseURL = agentURL
             speaker.apiKey = key
+            dictation.startServices(agentBase: agentURL, apiKey: key)
             mcpHost.start(key: key)
             gateway.log = { [weak self] line in self?.log(line) }
             gateway.onStatus = { [weak self] _ in self?.bridge.broadcastSettings() }
             gateway.start(key: key, agentBase: agentURL)
+        } else {
+            dictation.startServices(agentBase: nil, apiKey: nil)
         }
 
         control.handle = { [weak self] path, query in self?.route(path, query) ?? "{}" }
@@ -182,6 +190,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        dictation.stopServices()
         mcpHost.stop()
     }
 
@@ -358,12 +367,24 @@ final class App: NSObject, NSApplicationDelegate {
                 "callPhase": callMode.phase,
                 "ambientMode": callMode.ambientMode,
                 "ttsEngine": speaker.ttsEngine,
+                "whisperServerReady": dictation.whisperServer.isReady,
+                "whisperModel": dictation.whisperServer.modelName,
+                "lastSttMs": dictation.lastSttMs,
+                "lastTranslateMs": dictation.lastTranslateMs,
+                "lastTranslateMode": dictation.lastTranslateMode,
                 "micActive": dictation.isCapturing,
                 "speaking": speaker.speaking,
                 "uptimeSeconds": Int(Date().timeIntervalSince(launchedAt)),
             ]
             if let token = callMode.resumedFromToken { health["resumedFromToken"] = token }
             return json(health)
+        case "/transcribe-file":
+            guard let path = query["path"], !path.isEmpty else { return json(["ok": false, "error": "path required"]) }
+            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                return json(["ok": false, "error": "missing file: \(url.path)"])
+            }
+            return json(dictation.transcribeFileSync(url))
         case "/call-start":
             let err = startCallMode()
             var out = callMode.snapshot(dictation: dictation, speaking: speaker.speaking)

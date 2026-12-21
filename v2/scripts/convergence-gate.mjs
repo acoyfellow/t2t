@@ -126,7 +126,7 @@ const checkNativeAuraBargeInAndRatio = async () => {
   }
   await pause(900);
   const barged = await getJson(`${shell}/barge-in?reason=convergence-aura`);
-  const ledger = barged.ledger;
+  const ledger = barged.ledger ?? barged.heardLedger;
   await getJson(`${shell}/call-stop`);
   const ok =
     playing &&

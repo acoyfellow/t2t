@@ -1,0 +1,33 @@
+{
+  "at": "2026-12-21T16:40:49.894Z",
+  "subject": "t2t-self-fix",
+  "revisionTag": "broken-mxxi3qei",
+  "candidateDigest": "19e72f96c013ce010f1e52ea05ee6889fb801cb8d2da463d5ed61afdb41cedc4",
+  "failureReason": "live health failed: ok=false keys=true resumed=true sigMatch=true err=none",
+  "restoredDigest": "d17718d469674dfa1d1369b2588fe7f01e27245f472647989db7cf7ec64ea28d",
+  "restoredHealth": {
+    "inputMonitoring": true,
+    "speaking": false,
+    "resumedFromToken": "42d8737f-6d0",
+    "keys": true,
+    "bundlePath": "/Applications/T2T.app",
+    "selfFixProbe": "probe-mxxi36pz",
+    "pid": 12456,
+    "whisperServerReady": true,
+    "callPhase": "off",
+    "revision": "fix-probe-mxxi36pz",
+    "accessibility": true,
+    "whisperModel": "ggml-large-v3-turbo-q5_0.bin",
+    "lastSttMs": 0,
+    "ambientMode": "active",
+    "micActive": false,
+    "ok": true,
+    "ttsEngine": "aura-2",
+    "callActive": false,
+    "uptimeSeconds": 1,
+    "lastTranslateMs": 0,
+    "builtAt": "2026-12-21T16:40:14Z",
+    "lastTranslateMode": "none"
+  },
+  "chainOk": true
+}

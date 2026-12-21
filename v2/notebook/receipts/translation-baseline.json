@@ -1,0 +1,452 @@
+{
+  "summary": {
+    "name": "baseline-whisper-cli-base-en",
+    "at": "2026-12-21T16:11:22.742Z",
+    "count": 18,
+    "quality": {
+      "overall": 39.25,
+      "chrF": 40.33,
+      "tokenF1": 38.31,
+      "termRecall": 28.57,
+      "punctScore": 68.89
+    },
+    "latencyMs": {
+      "sttP50": 238.5,
+      "sttP95": 699.9,
+      "translateP50": 0,
+      "translateP95": 0,
+      "totalP50": 238.5,
+      "totalP95": 699.9
+    },
+    "categories": {
+      "multilingual-es-fr-de": {
+        "count": 3,
+        "quality": 8.14,
+        "chrF": 3.39,
+        "termRecall": 0,
+        "p50TotalMs": 281.4,
+        "p95TotalMs": 417.9
+      },
+      "multilingual-cjk-pt": {
+        "count": 3,
+        "quality": 4.3,
+        "chrF": 1.28,
+        "termRecall": 0,
+        "p50TotalMs": 212.6,
+        "p95TotalMs": 238.5
+      },
+      "code-switching": {
+        "count": 3,
+        "quality": 27.36,
+        "chrF": 27.76,
+        "termRecall": 11.11,
+        "p50TotalMs": 244.5,
+        "p95TotalMs": 699.9
+      },
+      "technical-glossary": {
+        "count": 3,
+        "quality": 72.85,
+        "chrF": 78.71,
+        "termRecall": 58.1,
+        "p50TotalMs": 264.1,
+        "p95TotalMs": 268.4
+      },
+      "homophones-punctuation": {
+        "count": 3,
+        "quality": 68.37,
+        "chrF": 76.06,
+        "termRecall": 48.89,
+        "p50TotalMs": 237.8,
+        "p95TotalMs": 237.9
+      },
+      "fast-and-noisy": {
+        "count": 3,
+        "quality": 54.5,
+        "chrF": 54.75,
+        "termRecall": 53.33,
+        "p50TotalMs": 236.4,
+        "p95TotalMs": 250.4
+      }
+    }
+  },
+  "rows": [
+    {
+      "id": "es-1",
+      "category": "multilingual-es-fr-de",
+      "lang": "es",
+      "durationSec": 6.98,
+      "raw": "and the system of display are all too riled to object include flour over crescent and elasico, for ke la tencia plenobenta el estas ullendo.",
+      "output": "and the system of display are all too riled to object include flour over crescent and elasico, for ke la tencia plenobenta el estas ullendo.",
+      "reference": "We need to deploy the Durable Object on Cloudflare Workers before five, because p95 latency is rising.",
+      "scores": {
+        "chrF": 10.17,
+        "tokenF1": 14.29,
+        "termRecall": 0,
+        "punctScore": 70,
+        "quality": 13.92
+      },
+      "timings": {
+        "sttMs": 417.8,
+        "translateMs": 0,
+        "totalMs": 417.9
+      }
+    },
+    {
+      "id": "fr-1",
+      "category": "multilingual-es-fr-de",
+      "lang": "fr",
+      "durationSec": 4,
+      "raw": "I'm not sure if you're interested in this, but I'm not sure if you're interested in this.",
+      "output": "I'm not sure if you're interested in this, but I'm not sure if you're interested in this.",
+      "reference": "Does the SQLite database properly handle the cache and OAuth tokens?",
+      "scores": {
+        "chrF": 0,
+        "tokenF1": 0,
+        "termRecall": 0,
+        "punctScore": 75,
+        "quality": 7.5
+      },
+      "timings": {
+        "sttMs": 281.4,
+        "translateMs": 0,
+        "totalMs": 281.4
+      }
+    },
+    {
+      "id": "de-1",
+      "category": "multilingual-es-fr-de",
+      "lang": "de",
+      "durationSec": 7.03,
+      "raw": "(speaking in foreign language)",
+      "output": "(speaking in foreign language)",
+      "reference": "Please check the WebSocket connection and verify the Ed25519 signature with Keel.",
+      "scores": {
+        "chrF": 0,
+        "tokenF1": 0,
+        "termRecall": 0,
+        "punctScore": 30,
+        "quality": 3
+      },
+      "timings": {
+        "sttMs": 219.2,
+        "translateMs": 0,
+        "totalMs": 219.2
+      }
+    },
+    {
+      "id": "ja-1",
+      "category": "multilingual-cjk-pt",
+      "lang": "ja",
+      "durationSec": 8.46,
+      "raw": "(speaking in foreign language)",
+      "output": "(speaking in foreign language)",
+      "reference": "Errors are increasing on the production Kubernetes cluster. Please roll back immediately.",
+      "scores": {
+        "chrF": 1.77,
+        "tokenF1": 0,
+        "termRecall": 0,
+        "punctScore": 30,
+        "quality": 3.71
+      },
+      "timings": {
+        "sttMs": 204,
+        "translateMs": 0,
+        "totalMs": 204
+      }
+    },
+    {
+      "id": "zh-1",
+      "category": "multilingual-cjk-pt",
+      "lang": "zh",
+      "durationSec": 5.32,
+      "raw": "(speaks in foreign language)",
+      "output": "(speaks in foreign language)",
+      "reference": "We reduced voice latency below 700 milliseconds without losing any context.",
+      "scores": {
+        "chrF": 0,
+        "tokenF1": 0,
+        "termRecall": 0,
+        "punctScore": 30,
+        "quality": 3
+      },
+      "timings": {
+        "sttMs": 212.6,
+        "translateMs": 0,
+        "totalMs": 212.6
+      }
+    },
+    {
+      "id": "pt-1",
+      "category": "multilingual-cjk-pt",
+      "lang": "pt",
+      "durationSec": 7.56,
+      "raw": "(speaking in foreign language)",
+      "output": "(speaking in foreign language)",
+      "reference": "The local MCP server responds in less than 20 milliseconds on port 5196.",
+      "scores": {
+        "chrF": 2.08,
+        "tokenF1": 11.76,
+        "termRecall": 0,
+        "punctScore": 30,
+        "quality": 6.19
+      },
+      "timings": {
+        "sttMs": 238.5,
+        "translateMs": 0,
+        "totalMs": 238.5
+      }
+    },
+    {
+      "id": "cs-es-1",
+      "category": "code-switching",
+      "lang": "es-en",
+      "durationSec": 4.83,
+      "raw": "I'm not sure if you're interested in this, but I'm not sure if you're interested in this.",
+      "output": "I'm not sure if you're interested in this, but I'm not sure if you're interested in this.",
+      "reference": "Hey, deploy the worker to staging and run the living gate before merging to main.",
+      "scores": {
+        "chrF": 1.22,
+        "tokenF1": 0,
+        "termRecall": 0,
+        "punctScore": 100,
+        "quality": 10.49
+      },
+      "timings": {
+        "sttMs": 699.9,
+        "translateMs": 0,
+        "totalMs": 699.9
+      }
+    },
+    {
+      "id": "cs-fr-1",
+      "category": "code-switching",
+      "lang": "fr-en",
+      "durationSec": 3.93,
+      "raw": "(speaking in foreign language)",
+      "output": "(speaking in foreign language)",
+      "reference": "The Swift build succeeded, but bundle codesign failed on macOS.",
+      "scores": {
+        "chrF": 2.3,
+        "tokenF1": 0,
+        "termRecall": 0,
+        "punctScore": 30,
+        "quality": 3.92
+      },
+      "timings": {
+        "sttMs": 241,
+        "translateMs": 0,
+        "totalMs": 241
+      }
+    },
+    {
+      "id": "cs-en-es-1",
+      "category": "code-switching",
+      "lang": "en-es",
+      "durationSec": 4.86,
+      "raw": "Can you tell the team manana k we are shipping the durable object fix after stand up?",
+      "output": "Can you tell the team manana k we are shipping the durable object fix after stand up?",
+      "reference": "Can you tell the team tomorrow that we are shipping the Durable Object fix after standup?",
+      "scores": {
+        "chrF": 79.76,
+        "tokenF1": 78.79,
+        "termRecall": 33.33,
+        "punctScore": 100,
+        "quality": 67.66
+      },
+      "timings": {
+        "sttMs": 244.5,
+        "translateMs": 0,
+        "totalMs": 244.5
+      }
+    },
+    {
+      "id": "tech-1",
+      "category": "technical-glossary",
+      "lang": "en",
+      "durationSec": 7.34,
+      "raw": "Run PNPM Run Type Check, then deploy T2-TV2 to Cloudflare Workers AI with DeepGram Nova 3 and Aura 2.",
+      "output": "Run PNPM Run Type Check, then deploy T2-TV2 to Cloudflare Workers AI with DeepGram Nova 3 and Aura 2.",
+      "reference": "Run pnpm run typecheck, then deploy t2t-v2 to Cloudflare Workers AI with Deepgram Nova-3 and Aura-2.",
+      "scores": {
+        "chrF": 84.1,
+        "tokenF1": 68.57,
+        "termRecall": 71.43,
+        "punctScore": 100,
+        "quality": 78.78
+      },
+      "timings": {
+        "sttMs": 268.4,
+        "translateMs": 0,
+        "totalMs": 268.4
+      }
+    },
+    {
+      "id": "tech-2",
+      "category": "technical-glossary",
+      "lang": "en",
+      "durationSec": 10.28,
+      "raw": "Check SQ light while mode on the durable object. If page 95 exceeds 150 milliseconds, roll back via keel at 25,519 proof.",
+      "output": "Check SQ light while mode on the durable object. If page 95 exceeds 150 milliseconds, roll back via keel at 25,519 proof.",
+      "reference": "Check SQLite WAL mode on the Durable Object; if p95 exceeds 150 ms, roll back via Keel Ed25519 proof.",
+      "scores": {
+        "chrF": 64.81,
+        "tokenF1": 61.9,
+        "termRecall": 42.86,
+        "punctScore": 100,
+        "quality": 61.16
+      },
+      "timings": {
+        "sttMs": 264.1,
+        "translateMs": 0,
+        "totalMs": 264.1
+      }
+    },
+    {
+      "id": "tech-3",
+      "category": "technical-glossary",
+      "lang": "en",
+      "durationSec": 6.46,
+      "raw": "Route the web socket upgrade through alchemy RunTS and verify OAuth PKCE with JWT expiry.",
+      "output": "Route the web socket upgrade through alchemy RunTS and verify OAuth PKCE with JWT expiry.",
+      "reference": "Route the WebSocket upgrade through alchemy.run.ts and verify OAuth PKCE with JWT expiry.",
+      "scores": {
+        "chrF": 87.21,
+        "tokenF1": 78.57,
+        "termRecall": 60,
+        "punctScore": 100,
+        "quality": 78.6
+      },
+      "timings": {
+        "sttMs": 243.1,
+        "translateMs": 0,
+        "totalMs": 243.1
+      }
+    },
+    {
+      "id": "homo-1",
+      "category": "homophones-punctuation",
+      "lang": "en",
+      "durationSec": 4.48,
+      "raw": "Um, write the right root to the root cache, not the cache drawer, okay?",
+      "output": "Um, write the right root to the root cache, not the cache drawer, okay?",
+      "reference": "Write the right route to the root cache, not the cash drawer, okay?",
+      "scores": {
+        "chrF": 80.3,
+        "tokenF1": 81.48,
+        "termRecall": 66.67,
+        "punctScore": 85,
+        "quality": 76.92
+      },
+      "timings": {
+        "sttMs": 220.7,
+        "translateMs": 0,
+        "totalMs": 220.7
+      }
+    },
+    {
+      "id": "homo-2",
+      "category": "homophones-punctuation",
+      "lang": "en",
+      "durationSec": 4.5,
+      "raw": "Ah, they are moving their server over there, so wait until the wait check passes.",
+      "output": "Ah, they are moving their server over there, so wait until the wait check passes.",
+      "reference": "They're moving their server over there, so wait until the weight check passes.",
+      "scores": {
+        "chrF": 83.66,
+        "tokenF1": 78.57,
+        "termRecall": 80,
+        "punctScore": 100,
+        "quality": 83.18
+      },
+      "timings": {
+        "sttMs": 237.9,
+        "translateMs": 0,
+        "totalMs": 237.9
+      }
+    },
+    {
+      "id": "homo-3",
+      "category": "homophones-punctuation",
+      "lang": "en",
+      "durationSec": 5.17,
+      "raw": "Wait, did you mean 2, 2, or 2? Let's ship it by 3.30pm",
+      "output": "Wait, did you mean 2, 2, or 2? Let's ship it by 3.30pm",
+      "reference": "Wait, did you mean two, too, or to? Let's ship it by 3:30 PM!",
+      "scores": {
+        "chrF": 64.22,
+        "tokenF1": 66.67,
+        "termRecall": 0,
+        "punctScore": 60,
+        "quality": 45.02
+      },
+      "timings": {
+        "sttMs": 237.8,
+        "translateMs": 0,
+        "totalMs": 237.8
+      }
+    },
+    {
+      "id": "fast-en-1",
+      "category": "fast-and-noisy",
+      "lang": "en",
+      "durationSec": 4.9,
+      "raw": "Quick Update, Barge and Latency drop to 11 milliseconds on AV Audio Player with Zero Focus Steel.",
+      "output": "Quick Update, Barge and Latency drop to 11 milliseconds on AV Audio Player with Zero Focus Steel.",
+      "reference": "Quick update: barge-in latency dropped to 11 milliseconds on AVAudioPlayer with zero focus steal.",
+      "scores": {
+        "chrF": 73.4,
+        "tokenF1": 58.06,
+        "termRecall": 60,
+        "punctScore": 100,
+        "quality": 68.97
+      },
+      "timings": {
+        "sttMs": 236.3,
+        "translateMs": 0,
+        "totalMs": 236.4
+      }
+    },
+    {
+      "id": "fast-es-1",
+      "category": "fast-and-noisy",
+      "lang": "es",
+      "durationSec": 3.84,
+      "raw": "(speaking in foreign language)",
+      "output": "(speaking in foreign language)",
+      "reference": "Quickly, check the production logs and tell me if the Worker is still returning 200.",
+      "scores": {
+        "chrF": 1.85,
+        "tokenF1": 0,
+        "termRecall": 0,
+        "punctScore": 30,
+        "quality": 3.74
+      },
+      "timings": {
+        "sttMs": 212.6,
+        "translateMs": 0,
+        "totalMs": 212.6
+      }
+    },
+    {
+      "id": "fast-en-2",
+      "category": "fast-and-noisy",
+      "lang": "en",
+      "durationSec": 5.32,
+      "raw": "Like, basically, um, open the pull request on GitHub and ping the on-call engineer about the GraphQL timeout.",
+      "output": "Like, basically, um, open the pull request on GitHub and ping the on-call engineer about the GraphQL timeout.",
+      "reference": "Open the pull request on GitHub and ping the on-call engineer about the GraphQL timeout.",
+      "scores": {
+        "chrF": 89.01,
+        "tokenF1": 90.91,
+        "termRecall": 100,
+        "punctScore": 70,
+        "quality": 90.78
+      },
+      "timings": {
+        "sttMs": 250.4,
+        "translateMs": 0,
+        "totalMs": 250.4
+      }
+    }
+  ]
+}

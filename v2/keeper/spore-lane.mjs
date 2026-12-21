@@ -31,10 +31,11 @@ export async function runPortableLane(candidateV2Dir) {
   const checks = [];
 
   try {
-    execFileSync('npm', ['run', 'typecheck'], { cwd: candidateV2Dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const tscBin = join(candidateV2Dir, 'node_modules', '.bin', 'tsc');
+    execFileSync(tscBin, ['-p', '.'], { cwd: candidateV2Dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     checks.push({ name: 'typecheck', ok: true });
   } catch (error) {
-    checks.push({ name: 'typecheck', ok: false, detail: String(error.stderr || error.message).slice(0, 400) });
+    checks.push({ name: 'typecheck', ok: false, detail: String(error.stderr || error.stdout || error.message).slice(0, 400) });
   }
 
   try {

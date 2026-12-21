@@ -1,0 +1,35 @@
+{
+  "at": "2026-12-21T16:34:29.728Z",
+  "bug": "verify fail-closed refusal on tampered Keel signature",
+  "tag": "tamper-mxxhw8fn",
+  "verified": {
+    "ok": false,
+    "stage": "portable",
+    "portable": {
+      "ok": false,
+      "durationMs": 1151,
+      "checks": [
+        {
+          "name": "typecheck",
+          "ok": false,
+          "detail": "vp: Recursion detected but no 'npm' found in PATH (excluding shims)\n"
+        },
+        {
+          "name": "machines-test",
+          "ok": true,
+          "detail": "ℹ pass 47"
+        }
+      ],
+      "spore": {
+        "available": true,
+        "authenticated": false,
+        "url": "https://spore.customer0.dev",
+        "binPath": "/Users/jcoeyman/cloudflare/spore/bin/spore.mjs",
+        "used": false,
+        "reachable": true,
+        "detail": "https://spore.customer0.dev reachable (HTTP 200); local ~/.spore/config.json token not set, ran portable checks locally"
+      }
+    }
+  },
+  "chainOk": true
+}

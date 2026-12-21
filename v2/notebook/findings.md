@@ -28,3 +28,28 @@
 - Built native Rust + `anomalyco/rune` GPU HUD prototype (`v2/rune-hud`) with interactive unit test and headless Metal PNG receipts (`active-call`, `minimal`, `self-fix`).
 - Gates: `convergence-gate.mjs` **6/6 PASS** and `living-gate.mjs` **8/8 PASS** (18/18 Keel chain records valid).
 - Boundary check: `t2t` owns voice, HUD, Durable Object memory, local policy, and `keeper`/`keel` self-update. Desktop GUI actuation stays strictly inside `hand`, called by `t2t` over MCP (`v2/bridge/mcp.local.json`).
+
+## Iteration 3 — Translation Quality & Speed Research + Hill-Climb
+
+- Built an 18-utterance deterministic 16 kHz audio eval set (`notebook/evals/translation-eval.json`, `notebook/experiments/build-eval-audio.mjs`) covering 6 categories: multilingual ES/FR/DE, multilingual JA/ZH/PT, code-switching, technical glossary English, homophones + punctuation, and fast noisy speech (`1.35x` rate + pink noise).
+- Audited baseline T2T v2 (`Dictation.swift`): cold-spawned `whisper-cli` per segment on English-only `ggml-base.en.bin` (`-l en`), 550 ms fixed silence window, no glossary prompt, no translation/cleanup stage, and a clipboard restore race in `Paste.swift`.
+  - Baseline receipt (`notebook/receipts/translation-baseline.json`): overall quality **39.25** (chrF 40.33, term recall **28.57%**, punct 68.89), STT p50 **238.5 ms** / p95 **699.9 ms**, multilingual quality **4.30–8.14**.
+- Benchmarked 14 engine/model combinations across local Metal `whisper-server` (`base.en`, `small-q5_1`, `large-v3-turbo-q5_0`, `large-v3-turbo-q8_0`, `-ac` 320/384/512/1500, `-nf`), Workers AI `@cf/deepgram/nova-3`, `@cf/openai/whisper-large-v3-turbo`, `@cf/meta/m2m100-1.2b`, `@cf/meta/llama-3.2-3b-instruct`, `@cf/meta/llama-3.1-8b-instruct-fast`, and `@cf/meta/llama-3.3-70b-instruct-fp8-fast` (`notebook/receipts/translation-matrix.json`, `translation-hillclimb-iter1.json`, `translation-hillclimb-iter2.json`).
+  - Key findings:
+    - Scaling `whisper-server` `-ac 1500 -> 512` cut local Metal `large-v3-turbo-q5_0` latency **2.7x** (`1613 ms -> 558 ms`, covering up to 10.24 s segments with zero truncation).
+    - `q5_0` (547 MB) beat `q8_0` (834 MB) on both speed and memory on Apple Silicon Metal.
+    - Adding `ProcessInfo.beginActivity(.latencyCritical)` + `Process.qualityOfService = .userInteractive` eliminated macOS `LSUIElement` background GPU throttling (**1621 ms -> 558 ms** inside live `T2T.app`).
+    - Splitting translation vs strict copy-edit prompts with a language-agnostic source-overlap escalation guard (`llama-3.1-8b-instruct-fast` -> `llama-3.3-70b-instruct-fp8-fast` on untranslated outputs) plus a `0 ms` local deterministic bypass for clean English delivered the best Pareto frontier.
+- Shipped into live `T2T.app` + `t2t-v2.customer0.dev`:
+  - `shell/Sources/T2T/WhisperServer.swift`: persistent warm local Metal `whisper-server` (`127.0.0.1:5199`, `ggml-large-v3-turbo-q5_0.bin`, `-ac 512 -fa -sns -nf -bo 1 -bs 1`, glossary prompt).
+  - `shell/Sources/T2T/Translator.swift`: Tier-0 local deterministic bypass (`0 ms`) + Tier-1 HTTP/2 keep-alive `/agent/translate` client with capture-start pre-warming.
+  - `shell/Sources/T2T/Dictation.swift`: tightened default silence endpoint `0.55 s -> 0.38 s`, tightened acoustic barge-in (`0.09`, 5 frames, active audio only), exposed `/transcribe-file` and stage timings.
+  - `shell/Sources/T2T/Paste.swift`: fixed rapid-paste clipboard race with monotonic `generation` + `NSPasteboard.changeCount`.
+  - `worker/src/agent.ts`: `/agent/transcribe`, `/agent/translate` with source-overlap auto-escalation guard, and Aura-2 retry.
+- Live `T2T.app` production scorecard (`notebook/receipts/translation-live-scorecard.json`):
+  - Overall quality: **39.25 -> 89.77 (+50.52)**
+  - chrF: **40.33 -> 86.71 (+46.38)**
+  - Technical term recall: **28.57% -> 93.33% (+64.76%)**
+  - Punctuation & cleanliness: **68.89 -> 97.22 (+28.33)**
+  - STT p95 inside live `T2T.app`: **699.9 ms -> 645.1 ms (-54.8 ms)**; clean English translation overhead: **0.0 ms**; multilingual translation p50: **279.9 ms**.
+- Regression gates: `convergence-gate.mjs` **6/6 PASS** and `living-gate.mjs` **8/8 PASS** (33/33 Keel chain records valid).

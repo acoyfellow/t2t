@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-16T11:17:23.020Z",
+  "at": "2026-12-21T16:45:08.189Z",
   "passed": 6,
   "total": 6,
   "results": [
@@ -13,19 +13,19 @@
       "id": "aura-2-tts",
       "name": "DO /agent/tts synthesizes real @cf/deepgram/aura-2-en MP3",
       "ok": true,
-      "detail": "status=200 bytes=21744 engine=aura-2 ttsMs=2467 wallMs=2824"
+      "detail": "status=200 bytes=30816 engine=aura-2 ttsMs=3535 wallMs=3719"
     },
     {
       "id": "voice-ws-flux-aura",
       "name": "DO /agent/voice-ws streams 16kHz PCM through Flux STT + fast LLM + Aura-2 MP3",
       "ok": true,
-      "detail": "mode=ws_flux stt=@cf/deepgram/flux llmMs=141 ttsMs=529 firstAudioMs=670 mp3Bytes=3888 transcript=\"Hello. What is two plus two?\" reply=\"Four.\""
+      "detail": "mode=ws_flux stt=@cf/deepgram/flux llmMs=103 ttsMs=1042 firstAudioMs=1145 mp3Bytes=8208 transcript=\"Hello. What is two plus two?\" reply=\"The answer is four.\""
     },
     {
       "id": "native-aura-barge-in",
       "name": "native T2T Speaker plays Aura-2 via AVAudioPlayer, stops <=100ms, and computes exact playedRatio",
       "ok": true,
-      "detail": "playing=true engine=aura-2 stopMs=11.15 ratio=0.145 heard=13/103"
+      "detail": "playing=true engine=aura-2 stopMs=5.23 ratio=0.109 heard=8/103"
     },
     {
       "id": "ambient-and-hot-policy",
