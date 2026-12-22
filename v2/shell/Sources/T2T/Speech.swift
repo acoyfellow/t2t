@@ -56,7 +56,7 @@ final class Speaker {
     var log: (String) -> Void = { _ in }
     var voice: String? = UserDefaults.standard.string(forKey: "voice")
     var ttsEngine: String {
-        get { UserDefaults.standard.string(forKey: "ttsEngine") ?? "aura-2" }
+        get { UserDefaults.standard.string(forKey: "ttsEngine") ?? "@cf/deepgram/aura-2-en" }
         set { UserDefaults.standard.set(newValue, forKey: "ttsEngine") }
     }
     var ttsSpeaker: String {
@@ -67,6 +67,9 @@ final class Speaker {
         get { UserDefaults.standard.object(forKey: "speak") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "speak") }
     }
+
+    /// "say" / "local/macos-say" render on the Mac; every other id is a Worker voice model (shared/voices.ts).
+    static func isLocalEngine(_ engine: String) -> Bool { engine == "say" || engine.hasPrefix("local/") }
 
     var speaking: Bool { process != nil || audioPlayer != nil || fetchTask != nil || !queue.isEmpty }
     var audioPlaying: Bool { (audioPlayer?.isPlaying == true) || (process?.isRunning == true) }
@@ -122,7 +125,7 @@ final class Speaker {
             return
         }
         let sentence = queue.removeFirst()
-        if ttsEngine == "aura-2", let base = ttsBaseURL, let key = apiKey, !key.isEmpty {
+        if !Speaker.isLocalEngine(ttsEngine), let base = ttsBaseURL, let key = apiKey, !key.isEmpty {
             speakAura(sentence, base: base, key: key)
         } else {
             speakSystem(sentence)
@@ -132,12 +135,13 @@ final class Speaker {
     private func speakAura(_ sentence: String, base: URL, key: String) {
         let gen = generation
         let speakerName = ttsSpeaker
+        let modelId = ttsEngine
         activeSentence = sentence
         activeStartedAt = nil
-        activeEngine = "aura-2"
+        activeEngine = modelId
         let endpoint = base.appendingPathComponent("agent").appendingPathComponent("tts")
         fetchTask = Task { [weak self] in
-            let result = await fetchAuraAudio(url: endpoint, key: key, text: sentence, speaker: speakerName)
+            let result = await fetchAuraAudio(url: endpoint, key: key, text: sentence, speaker: speakerName, model: modelId)
             await MainActor.run {
                 guard let self, self.generation == gen else { return }
                 self.fetchTask = nil
@@ -287,13 +291,13 @@ final class Speaker {
     }
 }
 
-private nonisolated func fetchAuraAudio(url: URL, key: String, text: String, speaker: String) async -> (data: Data?, detail: String) {
+private nonisolated func fetchAuraAudio(url: URL, key: String, text: String, speaker: String, model: String) async -> (data: Data?, detail: String) {
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
-    request.timeoutInterval = 20
+    request.timeoutInterval = 30
     request.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
     request.setValue("application/json", forHTTPHeaderField: "content-type")
-    guard let body = try? JSONSerialization.data(withJSONObject: ["text": text, "speaker": speaker]) else {
+    guard let body = try? JSONSerialization.data(withJSONObject: ["text": text, "speaker": speaker, "model": model]) else {
         return (nil, "encode error")
     }
     request.httpBody = body
@@ -301,7 +305,9 @@ private nonisolated func fetchAuraAudio(url: URL, key: String, text: String, spe
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { return (nil, "non-http") }
         guard http.statusCode == 200 else { return (nil, "http \(http.statusCode)") }
-        return (data, "ok \(data.count)B")
+        let engine = http.value(forHTTPHeaderField: "x-tts-model") ?? model
+        let fallback = http.value(forHTTPHeaderField: "x-tts-fallback-from").map { " fallback-from \($0)" } ?? ""
+        return (data, "ok \(data.count)B \(engine)\(fallback)")
     } catch {
         return (nil, error.localizedDescription)
     }

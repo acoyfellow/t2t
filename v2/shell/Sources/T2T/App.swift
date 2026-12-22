@@ -468,6 +468,8 @@ final class App: NSObject, NSApplicationDelegate {
             "muteWhileTalking": outputMute.enabled,
             "confirmMcp": UserDefaults.standard.bool(forKey: "confirmMcp"),
             "voice": speaker.voice ?? "",
+            "ttsEngine": speaker.ttsEngine,
+            "ttsSpeaker": speaker.ttsSpeaker,
             "indicatorStyle": UserDefaults.standard.string(forKey: "indicatorStyle") ?? "classic",
             "model": UserDefaults.standard.string(forKey: "model") ?? "claude-opus-5-5",
             "mcp": McpConfig.servers(),
@@ -509,7 +511,7 @@ final class App: NSObject, NSApplicationDelegate {
             speaker.voice = voice
             UserDefaults.standard.set(voice, forKey: "voice")
         case "ttsEngine":
-            let engine = (value as? String) == "say" ? "say" : "aura-2"
+            let engine = (value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "@cf/deepgram/aura-2-en"
             speaker.ttsEngine = engine
         case "ttsSpeaker":
             if let s = value as? String, !s.isEmpty { speaker.ttsSpeaker = s }

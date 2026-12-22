@@ -32,6 +32,8 @@ import {
   TurnRecordsJson,
   type TurnRequest,
 } from '../../shared/protocol';
+import { gatewayRootOf, synthesizeVoice, takeSpeakable, voiceCatalog, type VoiceGateway } from './voice';
+import { resolveVoice } from '../../shared/voices';
 import { bindingAuthContext, GATEWAY_PROVIDER, type GatewayEnv, gatewayProvider, tokenExpiry, routeWorkersAIThroughBinding } from './model';
 
 export type AgentEnv = GatewayEnv & { readonly AI: Ai; readonly MODEL: string; readonly GATEWAY: string };
@@ -547,39 +549,33 @@ export class Agent extends DurableObject<AgentEnv> {
     }
   }
 
-  private async synthesizeAura(textToSpeak: string, speaker = 'luna'): Promise<{ audio: ArrayBuffer; contentType: string; ttsMs: number }> {
-    const t0 = Date.now();
-    const run = this.env.AI.run.bind(this.env.AI) as unknown as (
-      model: string,
-      input: Record<string, unknown>,
-      options?: Record<string, unknown>,
-    ) => Promise<Response>;
-    let ttsRes = await run(
-      '@cf/deepgram/aura-2-en',
-      { text: textToSpeak, speaker, encoding: 'mp3' },
-      { returnRawResponse: true },
-    );
-    if (!ttsRes.ok) {
-      ttsRes = await run(
-        '@cf/deepgram/aura-2-en',
-        { text: textToSpeak, speaker, encoding: 'mp3' },
-        { returnRawResponse: true },
-      );
-    }
-    const audio = await ttsRes.arrayBuffer();
-    const ttsMs = Date.now() - t0;
-    const contentType = ttsRes.headers.get('content-type') || 'audio/mpeg';
-    return { audio, contentType, ttsMs };
+  private voiceGateway(): VoiceGateway | null {
+    const token = this.gatewayToken();
+    if (!this.env.LLM_GATEWAY_URL || !token) return null;
+    return { root: gatewayRootOf(this.env.LLM_GATEWAY_URL), token };
   }
 
-  private async runFastVoiceTurn(transcript: string, speaker = 'luna'): Promise<{
-    turnId: string;
-    reply: string;
-    llmMs: number;
-    ttsMs: number;
-    audio: ArrayBuffer;
-    contentType: string;
-  }> {
+  private aiRun() {
+    return this.env.AI.run.bind(this.env.AI) as unknown as (model: string, input: Record<string, unknown>, options?: Record<string, unknown>) => Promise<unknown>;
+  }
+
+  /** Buffered synthesis for WebSocket frames; any My AX voice model, with Aura-2 -> Aura-1 fallback. */
+  private async synthesizeBuffered(text: string, model?: string | null, speaker?: string | null): Promise<{ audio: ArrayBuffer; contentType: string; ttsMs: number; model: string; speaker: string; fallbackFrom?: string }> {
+    const t0 = Date.now();
+    const out = await synthesizeVoice({ run: this.aiRun(), gateway: this.voiceGateway(), text, model, speaker });
+    const audio = out.body instanceof ArrayBuffer ? out.body : await new Response(out.body).arrayBuffer();
+    return { audio, contentType: out.contentType, ttsMs: Date.now() - t0, model: out.model, speaker: out.speaker, fallbackFrom: out.fallbackFrom };
+  }
+
+  /**
+   * Streaming voice turn: tokens stream from the LLM, the first clause/sentence is synthesized
+   * as soon as it is complete, and each audio chunk is emitted in order while later chunks render.
+   */
+  private async runFastVoiceTurn(
+    transcript: string,
+    voice: { model?: string | null; speaker?: string | null },
+    emit: (chunk: { seq: number; text: string; audio: ArrayBuffer; contentType: string; model: string; speaker: string; ttsMs: number; fallbackFrom?: string; sinceTurnMs: number }) => void,
+  ): Promise<{ turnId: string; reply: string; llmFirstTokenMs: number; llmMs: number; firstAudioMs: number; chunks: number; audioBytes: number }> {
     const turnId = `voice-${crypto.randomUUID().slice(0, 8)}`;
     const started = Date.now();
     const history = this.ctx.storage.kv.get<{ role: 'user' | 'assistant'; content: string }[]>('voiceHistory') ?? [];
@@ -590,21 +586,65 @@ export class Agent extends DurableObject<AgentEnv> {
       'Reply in one or two crisp spoken sentences. No markdown, no lists, no filler.',
       'Be honest about what you know and do not fabricate tool actions.',
     ].join(' ');
-    const tLlm = Date.now();
-    const run = this.env.AI.run.bind(this.env.AI) as unknown as (
-      model: string,
-      input: Record<string, unknown>,
-      options?: Record<string, unknown>,
-    ) => Promise<{ response?: string; choices?: { message?: { content?: string } }[] }>;
-    const llmRes = await run('@cf/meta/llama-3.1-8b-instruct-fast', {
+    const stream = (await this.aiRun()('@cf/meta/llama-3.1-8b-instruct-fast', {
       messages: [{ role: 'system', content: systemPrompt }, ...nextHistory],
       max_tokens: 72,
       temperature: 0.4,
-    });
-    const llmMs = Date.now() - tLlm;
-    const reply = (llmRes?.response ?? llmRes?.choices?.[0]?.message?.content ?? 'Got it.').trim();
+      stream: true,
+    })) as ReadableStream<Uint8Array>;
+
+    let reply = '';
+    let pending = '';
+    let seq = 0;
+    let llmFirstTokenMs = -1;
+    let firstAudioMs = -1;
+    let audioBytes = 0;
+    let chain: Promise<void> = Promise.resolve();
+    const speak = (text: string) => {
+      const mySeq = seq++;
+      const render = this.synthesizeBuffered(text, voice.model, voice.speaker);
+      chain = chain.then(async () => {
+        const r = await render.catch(() => null);
+        if (!r || r.audio.byteLength === 0) return;
+        if (firstAudioMs < 0) firstAudioMs = Date.now() - started;
+        audioBytes += r.audio.byteLength;
+        emit({ seq: mySeq, text, audio: r.audio, contentType: r.contentType, model: r.model, speaker: r.speaker, ttsMs: r.ttsMs, fallbackFrom: r.fallbackFrom, sinceTurnMs: Date.now() - started });
+      });
+    };
+
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let sse = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sse += decoder.decode(value, { stream: true });
+      const lines = sse.split('\n');
+      sse = lines.pop() ?? '';
+      for (const line of lines) {
+        const data = line.replace(/^data:\s*/, '').trim();
+        if (!data || data === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(data) as { response?: string; choices?: { delta?: { content?: string } }[] };
+          const token = parsed.response ?? parsed.choices?.[0]?.delta?.content ?? '';
+          if (!token) continue;
+          if (llmFirstTokenMs < 0) llmFirstTokenMs = Date.now() - started;
+          reply += token;
+          pending += token;
+          for (let cut = takeSpeakable(pending, seq === 0); cut; cut = takeSpeakable(pending, seq === 0)) {
+            speak(cut.chunk);
+            pending = cut.rest;
+          }
+        } catch {}
+      }
+    }
+    const llmMs = Date.now() - started;
+    if (pending.trim()) speak(pending.trim());
+    reply = reply.trim() || 'Got it.';
+    if (seq === 0) speak(reply);
+    await chain;
     this.ctx.storage.kv.put('voiceHistory', [...nextHistory, { role: 'assistant' as const, content: reply }].slice(-20));
-    const { audio, contentType, ttsMs } = await this.synthesizeAura(reply, speaker);
+    const tts = resolveVoice(voice.model, voice.speaker);
     this.saveRecord({
       turnId,
       startedAt: started,
@@ -612,11 +652,11 @@ export class Agent extends DurableObject<AgentEnv> {
       input: transcript,
       status: 'done',
       reply,
-      tools: ['voice-ws:flux+aura-2'],
+      tools: [`voice-ws:flux+${tts.model.id}:${tts.speaker}`],
       draws: [],
       usd: 0,
     });
-    return { turnId, reply, llmMs, ttsMs, audio, contentType };
+    return { turnId, reply, llmFirstTokenMs, llmMs, firstAudioMs, chunks: seq, audioBytes };
   }
 
   private async handleVoiceWebSocket(request: Request): Promise<Response> {
@@ -624,7 +664,10 @@ export class Agent extends DurableObject<AgentEnv> {
       return new Response('expected websocket', { status: 426 });
     }
     const url = new URL(request.url);
-    const speaker = url.searchParams.get('speaker') ?? 'luna';
+    const voice = resolveVoice(url.searchParams.get('model') ?? url.searchParams.get('tts'), url.searchParams.get('speaker'));
+    const speaker = voice.speaker;
+    const ttsModel = voice.model.id;
+    const keyterms = (url.searchParams.get('keyterms') ?? '').split(',').map((k) => k.trim()).filter(Boolean).slice(0, 50);
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
@@ -640,7 +683,15 @@ export class Agent extends DurableObject<AgentEnv> {
     try {
       const fluxResp = await run(
         '@cf/deepgram/flux',
-        { encoding: 'linear16', sample_rate: '16000', eot_threshold: '0.7' },
+        {
+          encoding: 'linear16',
+          sample_rate: '16000',
+          eot_threshold: url.searchParams.get('eot') ?? '0.7',
+          // Same turn-taking tuning as My AX: eager end-of-turn lets the reply start before the final EndOfTurn.
+          eager_eot_threshold: url.searchParams.get('eager_eot') ?? '0.45',
+          eot_timeout_ms: url.searchParams.get('eot_timeout_ms') ?? '1200',
+          ...(keyterms.length ? { keyterm: keyterms } : {}),
+        },
         { websocket: true },
       );
       fluxWs = fluxResp.webSocket;
@@ -656,10 +707,11 @@ export class Agent extends DurableObject<AgentEnv> {
       inFlight = true;
       const tTurn = Date.now();
       try {
-        const result = await this.runFastVoiceTurn(transcript, speaker);
-        const firstAudioMs = Date.now() - tTurn;
-        suppressBargeUntil = Date.now() + 1500;
-        server.send(result.audio);
+        const result = await this.runFastVoiceTurn(transcript, { model: ttsModel, speaker }, (chunk) => {
+          suppressBargeUntil = Date.now() + 1500;
+          server.send(JSON.stringify({ type: 'voice_audio', seq: chunk.seq, text: chunk.text, contentType: chunk.contentType, model: chunk.model, speaker: chunk.speaker, ttsMs: chunk.ttsMs, sinceTurnMs: chunk.sinceTurnMs, fallbackFrom: chunk.fallbackFrom }));
+          server.send(chunk.audio);
+        });
         server.send(
           JSON.stringify({
             type: 'voice_turn',
@@ -667,10 +719,14 @@ export class Agent extends DurableObject<AgentEnv> {
             turnId: result.turnId,
             transcript,
             reply: result.reply,
+            llmFirstTokenMs: result.llmFirstTokenMs,
             llmMs: result.llmMs,
-            ttsMs: result.ttsMs,
-            firstAudioMs,
-            audioBytes: result.audio.byteLength,
+            firstAudioMs: result.firstAudioMs,
+            totalMs: Date.now() - tTurn,
+            chunks: result.chunks,
+            audioBytes: result.audioBytes,
+            tts: ttsModel,
+            speaker,
           }),
         );
       } catch (error) {
@@ -682,7 +738,7 @@ export class Agent extends DurableObject<AgentEnv> {
 
     if (fluxWs) {
       fluxWs.accept();
-      server.send(JSON.stringify({ type: 'ready', stt: '@cf/deepgram/flux', tts: '@cf/deepgram/aura-2-en', speaker }));
+      server.send(JSON.stringify({ type: 'ready', stt: '@cf/deepgram/flux', tts: ttsModel, speaker }));
       fluxWs.addEventListener('message', (event) => {
         if (typeof event.data !== 'string') return;
         let msg: { type?: string; event?: string; transcript?: string };
@@ -713,7 +769,7 @@ export class Agent extends DurableObject<AgentEnv> {
         } catch {}
       });
     } else {
-      server.send(JSON.stringify({ type: 'ready', stt: 'unavailable', tts: '@cf/deepgram/aura-2-en', speaker }));
+      server.send(JSON.stringify({ type: 'ready', stt: 'unavailable', tts: ttsModel, speaker }));
     }
 
     let audioBytesForwarded = 0;
@@ -1281,20 +1337,30 @@ export class Agent extends DurableObject<AgentEnv> {
       };
       return this.translateAndClean(body);
     }
+    if (url.pathname.endsWith('/voices')) {
+      return Response.json({ ok: true, models: voiceCatalog(), gateway: this.voiceGateway() !== null });
+    }
     if (url.pathname.endsWith('/tts')) {
       if (request.method !== 'POST') return new Response('method not allowed', { status: 405 });
-      const body = (await request.json().catch(() => ({}))) as { text?: string; speaker?: string };
+      const body = (await request.json().catch(() => ({}))) as { text?: string; speaker?: string; model?: string; strict?: boolean };
       const textToSpeak = (body.text ?? '').trim();
       if (!textToSpeak) return Response.json({ ok: false, error: 'text required' }, { status: 400 });
-      const { audio, contentType, ttsMs } = await this.synthesizeAura(textToSpeak, body.speaker ?? 'luna');
-      return new Response(audio, {
-        status: 200,
-        headers: {
-          'content-type': contentType,
-          'x-tts-ms': String(ttsMs),
-          'x-tts-engine': 'aura-2',
-        },
-      });
+      try {
+        const out = await synthesizeVoice({ run: this.aiRun(), gateway: this.voiceGateway(), text: textToSpeak, model: body.model ?? 'aura-2', speaker: body.speaker ?? 'luna', strict: body.strict === true });
+        const headers: Record<string, string> = {
+          'content-type': out.contentType,
+          'x-tts-ms': String(out.firstByteMs),
+          'x-tts-first-byte-ms': String(out.firstByteMs),
+          'x-tts-engine': out.model,
+          'x-tts-model': out.model,
+          'x-tts-speaker': out.speaker,
+          'x-tts-streaming': out.body instanceof ArrayBuffer ? '0' : '1',
+        };
+        if (out.fallbackFrom) headers['x-tts-fallback-from'] = out.fallbackFrom.replace(/[^\x20-\x7e]/g, ' ');
+        return new Response(out.body, { status: 200, headers });
+      } catch (error) {
+        return Response.json({ ok: false, error: String(error) }, { status: 502 });
+      }
     }
     if (url.pathname.endsWith('/voice-ws')) {
       return this.handleVoiceWebSocket(request);

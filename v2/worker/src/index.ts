@@ -45,6 +45,7 @@ export default {
       url.pathname === '/agent/heard-ledgers' ||
       url.pathname === '/agent/health' ||
       url.pathname === '/agent/tts' ||
+      url.pathname === '/agent/voices' ||
       url.pathname === '/agent/transcribe' ||
       url.pathname === '/agent/translate' ||
       url.pathname === '/agent/voice-ws'

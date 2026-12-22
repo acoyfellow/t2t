@@ -87,6 +87,8 @@ export type Settings = {
   muteWhileTalking: boolean;
   confirmMcp: boolean;
   voice: string;
+  ttsEngine: string;
+  ttsSpeaker: string;
   indicatorStyle: import('./lib/Indicator.svelte').IndicatorStyle;
   model: string;
   mcp: McpServer[];

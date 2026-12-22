@@ -2,6 +2,7 @@
   import { loadTranscript, overlay, setSetting, shell, type TranscriptLine } from './connection.svelte';
   import Indicator, { indicatorStyles, type IndicatorPhase } from './lib/Indicator.svelte';
   import models from './lib/models.json';
+  import { findVoiceModel, resolveVoice, VOICE_MODELS } from '../../shared/voices';
   import Mark from './lib/Mark.svelte';
   import McpPanel from './McpPanel.svelte';
   import WindowsPanel from './WindowsPanel.svelte';
@@ -32,6 +33,12 @@
   });
 
   const settings = $derived(overlay.settings);
+  const voice = $derived(resolveVoice(settings?.ttsEngine, settings?.ttsSpeaker));
+  const pickVoiceModel = (id: string) => {
+    const next = findVoiceModel(id);
+    setSetting('ttsEngine', id);
+    if (next && !next.speakers.includes(settings?.ttsSpeaker ?? '')) setSetting('ttsSpeaker', next.defaultSpeaker);
+  };
   const previewPhases: { phase: IndicatorPhase; mode: 'dictate' | 'agent'; label: string }[] = [
     { phase: 'listening', mode: 'dictate', label: 'Dictating' },
     { phase: 'listening', mode: 'agent', label: 'Asking the agent' },
@@ -186,8 +193,22 @@
           <span>Speak agent replies aloud</span>
           <input type="checkbox" class="h-4 w-4 accent-[#c27aff]" checked={settings.speak} onchange={(event) => setSetting('speak', event.currentTarget.checked)} />
         </label>
+        <label class="mb-4 flex items-center justify-between gap-4 text-sm">
+          <span>Voice model <span class="text-white/40">(same catalog as My AX)</span></span>
+          <select class="w-72 rounded-md border border-white/10 bg-black/40 px-2 py-1 text-sm" value={voice.model.id} onchange={(event) => pickVoiceModel(event.currentTarget.value)}>
+            {#each VOICE_MODELS as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
+          </select>
+        </label>
+        {#if voice.model.provider !== 'local'}
+          <label class="mb-4 flex items-center justify-between gap-4 text-sm">
+            <span>Speaker</span>
+            <select class="w-72 rounded-md border border-white/10 bg-black/40 px-2 py-1 text-sm" value={voice.speaker} onchange={(event) => setSetting('ttsSpeaker', event.currentTarget.value)}>
+              {#each voice.model.speakers as sp (sp)}<option value={sp}>{sp}</option>{/each}
+            </select>
+          </label>
+        {/if}
         <label class="flex items-center justify-between gap-4 text-sm">
-          <span>Voice <span class="text-white/40">(macOS <code>say -v</code> name, empty for system voice)</span></span>
+          <span>Fallback voice <span class="text-white/40">(macOS <code>say -v</code> name, empty for system voice)</span></span>
           <input
             class="w-48 rounded-md border border-white/10 bg-black/40 px-2 py-1 text-sm"
             value={settings.voice}
