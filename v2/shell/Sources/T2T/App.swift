@@ -215,7 +215,7 @@ final class App: NSObject, NSApplicationDelegate {
         lastPasted = ""
         log("hold start \(mode.rawValue)")
         speaker.stop()
-        outputMute.begin()
+        if let note = outputMute.begin() { log(note) }
         bridge.emit(["type": "hold", "mode": mode.rawValue])
         if forcedTranscript != nil { return }
         do { try dictation.start() } catch { log("dictation start failed: \(error)") }
