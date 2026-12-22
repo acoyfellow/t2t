@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 import CoreGraphics
 
 @MainActor
@@ -12,8 +13,11 @@ final class App: NSObject, NSApplicationDelegate {
     private var overlay: Overlay?
     private let keys = Keys()
     private let dictation = Dictation()
+    private let callMode = CallMode()
     private let control = Control()
     private let speaker = Speaker()
+    private let launchedAt = Date()
+    private var latencyActivity: NSObjectProtocol?
     private let mcpHost = McpHost()
     private let outputMute = OutputMute()
     private let gateway = GatewayToken()
@@ -26,6 +30,7 @@ final class App: NSObject, NSApplicationDelegate {
     private var query_streamPieces: [String] = []
     private var keysListening = false
     private var holdMode: HoldMode = .dictate
+    private var holdState = "none"
     private var streamedPaste = false
     private var segmentTimes: [Date] = []
     private let logURL: URL = {
@@ -42,10 +47,19 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        trimLog()
         NSApp.setActivationPolicy(.accessory)
+        latencyActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: "T2T real-time speech and translation pipeline"
+        )
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = App.menuBarMark()
         let menu = NSMenu()
+        menu.addItem(withTitle: "Start Call", action: #selector(menuStartCall), keyEquivalent: "")
+        menu.addItem(withTitle: "Mute / Unmute Call", action: #selector(menuToggleMute), keyEquivalent: "")
+        menu.addItem(withTitle: "End Call", action: #selector(menuEndCall), keyEquivalent: "")
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(withTitle: "Reload UI", action: #selector(reloadUI), keyEquivalent: "r")
         menu.addItem(withTitle: "Open log", action: #selector(openLog), keyEquivalent: "l")
@@ -59,12 +73,37 @@ final class App: NSObject, NSApplicationDelegate {
             self?.lastPasted = text
             Paste.type(text)
         }
-        bridge.onSpeak = { [weak self] text in self?.speaker.speak(text) }
-        bridge.onSpeakChunk = { [weak self] text in self?.speaker.enqueue(text) }
-        bridge.onStopSpeaking = { [weak self] in self?.speaker.stop() }
-        speaker.onStart = { [weak self] in self?.bridge.emit(["type": "speaking", "value": true]) }
-        speaker.onFinish = { [weak self] in self?.bridge.emit(["type": "speaking", "value": false]) }
+        bridge.onSpeak = { [weak self] text, turnId in self?.speaker.speak(text, turnId: turnId) }
+        bridge.onSpeakChunk = { [weak self] text, turnId in self?.speaker.enqueue(text, turnId: turnId) }
+        bridge.onStopSpeaking = { [weak self] reason in _ = self?.speaker.stop(reason: reason) }
+        bridge.onCallStart = { [weak self] in self?.startCallMode() }
+        bridge.onCallStop = { [weak self] in self?.stopCallMode() }
+        bridge.onCallMute = { [weak self] muted in self?.setCallMuted(muted) }
+        bridge.onBargeIn = { [weak self] text in _ = self?.triggerBargeIn(reason: "ui", utterance: text) }
+        speaker.onStart = { [weak self] in
+            guard let self else { return }
+            self.bridge.emit(["type": "speaking", "value": true])
+            if self.callMode.active { self.callMode.markSpeaking(dictation: self.dictation) }
+        }
+        speaker.onFinish = { [weak self] in
+            guard let self else { return }
+            self.bridge.emit(["type": "speaking", "value": false])
+        }
+        speaker.onTurnSpoken = { [weak self] ledger in
+            guard let self else { return }
+            if self.callMode.active { self.callMode.markFinishedSpeaking(ledger: ledger, dictation: self.dictation) }
+            self.bridge.emit(["type": "heardLedger", "ledger": ledger.toDict()])
+        }
+        speaker.onInterrupt = { [weak self] ledger in
+            guard let self else { return }
+            self.callMode.recordLedger(ledger, dictation: self.dictation, speaking: false)
+            self.bridge.emit(["type": "heardLedger", "ledger": ledger.toDict()])
+        }
         speaker.log = { [weak self] line in self?.log(line) }
+        callMode.log = { [weak self] line in self?.log(line) }
+        callMode.onChange = { [weak self] snapshot in
+            self?.bridge.emit(["type": "callState", "value": snapshot])
+        }
         bridge.onOpenSettings = { [weak self] in self?.openSettings() }
         bridge.onWindow = { [weak self] entry in
             guard let id = entry["id"] as? String else { return }
@@ -87,6 +126,7 @@ final class App: NSObject, NSApplicationDelegate {
         stats.log = { [weak self] line in self?.log(line) }
         bridge.statsState = { [weak self] in self?.stats.summary() ?? [:] }
         bridge.onStatsImport = { [weak self] in self?.stats.importLegacy() ?? false }
+        bridge.onOpenPane = { [weak self] pane in self?.openPane(pane) }
         bridge.jobsState = { [weak self] in self?.jobs.list() ?? [:] }
         bridge.jobLog = { [weak self] name, lines in self?.jobs.tail(name, lines: lines) ?? "" }
         bridge.onJobRun = { [weak self] name in
@@ -108,10 +148,15 @@ final class App: NSObject, NSApplicationDelegate {
             self?.speaker.stop()
             self?.bridge.emit(["type": "escape"])
         }
-        keys.onRaw = { [weak self] line in self?.log(line) }
+        if ProcessInfo.processInfo.environment["T2T_DEBUG_KEYS"] == "1" {
+            keys.onRaw = { [weak self] line in self?.log(line) }
+        }
         dictation.log = { [weak self] line in self?.log(line) }
         dictation.onSegment = { [weak self] piece in self?.segmentReady(piece) }
         dictation.onLevel = { [weak self] level in self?.bridge.emit(["type": "level", "value": level]) }
+        dictation.isSpeakingProvider = { [weak self] in self?.speaker.audioPlaying ?? false }
+        dictation.onBargeIn = { [weak self] in _ = self?.triggerBargeIn(reason: "acoustic", utterance: nil) }
+        dictation.onCallUtterance = { [weak self] text in self?.deliverCallUtterance(text) }
         let inputMonitoring = Keys.inputMonitoringGranted(prompt: true)
         log("input monitoring granted=\(inputMonitoring)")
         keysListening = keys.start()
@@ -120,20 +165,32 @@ final class App: NSObject, NSApplicationDelegate {
         requestSpeechAndMicAccess { granted in
             Task { @MainActor in self.log("speech+mic granted=\(granted)") }
         }
+        if !UserDefaults.standard.bool(forKey: "onboardingSeen") {
+            UserDefaults.standard.set(true, forKey: "onboardingSeen")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.openSettingsSection("general") }
+        }
 
         mcpHost.log = { [weak self] line in self?.log(line) }
         if let key = URLComponents(url: uiURL, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "key" })?.value {
+            let agentURL = URL(string: UserDefaults.standard.string(forKey: "agentURL") ?? "https://t2t-v2.customer0.dev")!
+            speaker.ttsBaseURL = agentURL
+            speaker.apiKey = key
+            dictation.startServices(agentBase: agentURL, apiKey: key)
             mcpHost.start(key: key)
             gateway.log = { [weak self] line in self?.log(line) }
             gateway.onStatus = { [weak self] _ in self?.bridge.broadcastSettings() }
-            gateway.start(key: key, agentBase: URL(string: UserDefaults.standard.string(forKey: "agentURL") ?? "https://t2t-v2.customer0.dev")!)
+            gateway.start(key: key, agentBase: agentURL)
+        } else {
+            dictation.startServices(agentBase: nil, apiKey: nil)
         }
 
         control.handle = { [weak self] path, query in self?.route(path, query) ?? "{}" }
         control.start(port: 5198)
+        applyKeeperResumeIfPresent()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        dictation.stopServices()
         mcpHost.stop()
     }
 
@@ -149,6 +206,9 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func holdStarted(_ mode: HoldMode) {
+        let event = mode == .agent ? "START_AGENT" : "START_DICTATE"
+        if FSM.holdNext(holdState, event) == nil { log("illegal hold transition \(holdState)+\(event)") }
+        holdState = FSM.holdNext(holdState, event) ?? holdState
         holdMode = mode
         holdStartedAt = Date()
         streamedPaste = false
@@ -162,6 +222,8 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func holdStopped(_ mode: HoldMode) {
+        if FSM.holdNext(holdState, "STOP") == nil { log("illegal hold transition \(holdState)+STOP") }
+        holdState = FSM.holdNext(holdState, "STOP") ?? holdState
         outputMute.end()
         bridge.emit(["type": "release", "mode": mode.rawValue])
         let spoken = forcedTranscript == nil
@@ -290,6 +352,90 @@ final class App: NSObject, NSApplicationDelegate {
         case "/reload":
             reloadUI()
             return json(["ok": true])
+        case "/health":
+            let info = Bundle.main.infoDictionary ?? [:]
+            var health: [String: Any] = [
+                "ok": keysListening && Keys.inputMonitoringGranted(prompt: false) && Paste.trusted(prompt: false),
+                "pid": ProcessInfo.processInfo.processIdentifier,
+                "revision": info["T2TRevision"] as? String ?? "unknown",
+                "builtAt": info["T2TBuiltAt"] as? String ?? "",
+                "bundlePath": Bundle.main.bundlePath,
+                "keys": keysListening,
+                "inputMonitoring": Keys.inputMonitoringGranted(prompt: false),
+                "accessibility": Paste.trusted(prompt: false),
+                "callActive": callMode.active,
+                "callPhase": callMode.phase,
+                "ambientMode": callMode.ambientMode,
+                "ttsEngine": speaker.ttsEngine,
+                "whisperServerReady": dictation.whisperServer.isReady,
+                "whisperModel": dictation.whisperServer.modelName,
+                "lastSttMs": dictation.lastSttMs,
+                "lastTranslateMs": dictation.lastTranslateMs,
+                "lastTranslateMode": dictation.lastTranslateMode,
+                "micActive": dictation.isCapturing,
+                "speaking": speaker.speaking,
+                "uptimeSeconds": Int(Date().timeIntervalSince(launchedAt)),
+            ]
+            if let token = callMode.resumedFromToken { health["resumedFromToken"] = token }
+            return json(health)
+        case "/transcribe-file":
+            guard let path = query["path"], !path.isEmpty else { return json(["ok": false, "error": "path required"]) }
+            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                return json(["ok": false, "error": "missing file: \(url.path)"])
+            }
+            return json(dictation.transcribeFileSync(url))
+        case "/call-start":
+            let err = startCallMode()
+            var out = callMode.snapshot(dictation: dictation, speaking: speaker.speaking)
+            out["ok"] = err == nil
+            if let err { out["error"] = err }
+            return json(out)
+        case "/call-stop":
+            stopCallMode()
+            var out = callMode.snapshot(dictation: dictation, speaking: speaker.speaking)
+            out["ok"] = true
+            return json(out)
+        case "/call-mute":
+            let muted = query["value"] != "false" && query["value"] != "0"
+            let err = setCallMuted(muted)
+            var out = callMode.snapshot(dictation: dictation, speaking: speaker.speaking)
+            out["ok"] = err == nil
+            if let err { out["error"] = err }
+            return json(out)
+        case "/call-ambient":
+            let mode = query["mode"] ?? "active"
+            callMode.setAmbientMode(mode, dictation: dictation, speaking: speaker.speaking)
+            var out = callMode.snapshot(dictation: dictation, speaking: speaker.speaking)
+            out["ok"] = true
+            return json(out)
+        case "/call-state":
+            var out = callMode.snapshot(dictation: dictation, speaking: speaker.speaking)
+            out["audioPlaying"] = speaker.audioPlaying
+            return json(out)
+        case "/call-utterance":
+            let text = query["text"] ?? ""
+            guard !text.isEmpty else { return json(["ok": false, "error": "text required"]) }
+            let ledger = speaker.speaking ? triggerBargeIn(reason: "utterance", utterance: nil) : nil
+            deliverCallUtterance(text)
+            var out = callMode.snapshot(dictation: dictation, speaking: speaker.speaking)
+            out["ok"] = true
+            if let ledger { out["bargeInLedger"] = ledger.toDict() }
+            return json(out)
+        case "/barge-in":
+            let reason = query["reason"] ?? "barge-in"
+            let utterance = query["text"].flatMap { $0.isEmpty ? nil : $0 }
+            let ledger = triggerBargeIn(reason: reason, utterance: utterance)
+            var out = callMode.snapshot(dictation: dictation, speaking: speaker.speaking)
+            out["ok"] = true
+            if let ledger { out["ledger"] = ledger.toDict() }
+            return json(out)
+        case "/speak":
+            let text = query["text"] ?? ""
+            guard !text.isEmpty else { return json(["ok": false, "error": "text required"]) }
+            let turnId = query["turnId"] ?? "local-\(Int(Date().timeIntervalSince1970))"
+            speaker.speak(text, turnId: turnId)
+            return json(["ok": true, "turnId": turnId, "speaking": speaker.speaking])
         default:
             return json(["error": "unknown path \(path)"])
         }
@@ -322,11 +468,15 @@ final class App: NSObject, NSApplicationDelegate {
             "muteWhileTalking": outputMute.enabled,
             "confirmMcp": UserDefaults.standard.bool(forKey: "confirmMcp"),
             "voice": speaker.voice ?? "",
+            "ttsEngine": speaker.ttsEngine,
+            "ttsSpeaker": speaker.ttsSpeaker,
             "indicatorStyle": UserDefaults.standard.string(forKey: "indicatorStyle") ?? "classic",
+            "model": UserDefaults.standard.string(forKey: "model") ?? "claude-opus-5-5",
             "mcp": McpConfig.servers(),
             "mcpPath": McpConfig.path.path,
             "gateway": gateway.status,
             "permissions": [
+                "microphone": AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
                 "inputMonitoring": Keys.inputMonitoringGranted(prompt: false),
                 "accessibility": Paste.trusted(prompt: false),
                 "screenRecording": CGPreflightScreenCaptureAccess(),
@@ -354,10 +504,17 @@ final class App: NSObject, NSApplicationDelegate {
             gateway.refresh(interactive: value as? Bool ?? false)
         case "indicatorStyle":
             UserDefaults.standard.set(value as? String ?? "classic", forKey: "indicatorStyle")
+        case "model":
+            UserDefaults.standard.set(value as? String ?? "claude-opus-5-5", forKey: "model")
         case "voice":
             let voice = (value as? String).flatMap { $0.isEmpty ? nil : $0 }
             speaker.voice = voice
             UserDefaults.standard.set(voice, forKey: "voice")
+        case "ttsEngine":
+            let engine = (value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "@cf/deepgram/aura-2-en"
+            speaker.ttsEngine = engine
+        case "ttsSpeaker":
+            if let s = value as? String, !s.isEmpty { speaker.ttsSpeaker = s }
         case "mcp":
             if let entry = value as? [String: Any], let name = entry["name"] as? String, let enabled = entry["enabled"] as? Bool {
                 McpConfig.setEnabled(name, enabled)
@@ -365,6 +522,17 @@ final class App: NSObject, NSApplicationDelegate {
         default:
             log("unknown setting \(key)")
         }
+    }
+
+    private func openPane(_ pane: String) {
+        let allowed: Set<String> = ["Microphone", "Accessibility", "InputMonitoring", "ScreenRecording"]
+        guard allowed.contains(pane), let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { openSettingsSection(nil) }
+        return true
     }
 
     @objc private func openSettings() {
@@ -388,6 +556,111 @@ final class App: NSObject, NSApplicationDelegate {
 
     @objc private func openLog() {
         NSWorkspace.shared.open(logURL)
+    }
+
+    @objc private func menuStartCall() {
+        _ = startCallMode()
+    }
+
+    @objc private func menuToggleMute() {
+        _ = setCallMuted(!callMode.muted)
+    }
+
+    @objc private func menuEndCall() {
+        stopCallMode()
+    }
+
+    @discardableResult
+    private func startCallMode() -> String? {
+        do {
+            try callMode.start(dictation: dictation)
+            return nil
+        } catch {
+            log("call mode start failed: \(error)")
+            return "\(error)"
+        }
+    }
+
+    private func stopCallMode() {
+        callMode.stop(dictation: dictation, speaker: speaker)
+    }
+
+    @discardableResult
+    private func setCallMuted(_ muted: Bool) -> String? {
+        do {
+            try callMode.setMuted(muted, dictation: dictation, speaker: speaker)
+            return nil
+        } catch {
+            log("call mode mute failed: \(error)")
+            return "\(error)"
+        }
+    }
+
+    @discardableResult
+    private func triggerBargeIn(reason: String, utterance: String?) -> HeardLedger? {
+        let ledger = callMode.bargeIn(speaker: speaker, dictation: dictation, reason: reason)
+        bridge.emit(["type": "bargeIn", "reason": reason])
+        if let utterance, !utterance.isEmpty {
+            deliverCallUtterance(utterance)
+        }
+        return ledger
+    }
+
+    private func deliverCallUtterance(_ text: String) {
+        guard let filtered = callMode.filterAmbientUtterance(text, dictation: dictation, speaking: speaker.speaking) else { return }
+        lastTranscript = filtered
+        callMode.markUtterance(dictation: dictation, speaking: speaker.speaking)
+        let screen = NSScreen.main?.frame.size ?? .zero
+        log("call utterance: \(filtered)")
+        bridge.emit([
+            "type": "callUtterance",
+            "text": filtered,
+            "screen": ["width": screen.width, "height": screen.height],
+        ])
+    }
+
+    private func keeperResumeURL() -> URL? {
+        if let env = ProcessInfo.processInfo.environment["T2T_KEEPER_RESUME"] {
+            return URL(fileURLWithPath: env)
+        }
+        if let script = UserDefaults.standard.string(forKey: "mcpHostScript") {
+            return URL(fileURLWithPath: script)
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent(".tmp/keeper/resume.json")
+        }
+        return nil
+    }
+
+    private func applyKeeperResumeIfPresent() {
+        guard let url = keeperResumeURL(),
+              let data = try? Data(contentsOf: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let token = json["token"] as? String else { return }
+        try? FileManager.default.removeItem(at: url)
+        callMode.markResumed(token: token)
+        log("keeper resume applied token=\(token)")
+        if json["wasCallActive"] as? Bool == true {
+            _ = startCallMode()
+        }
+        let message = json["message"] as? String ?? "I am back online."
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self else { return }
+            self.bridge.emit(["type": "resumed", "token": token, "message": message])
+            if json["speak"] as? Bool == true {
+                self.speaker.speak(message, turnId: "resume-\(token)")
+            }
+        }
+    }
+
+    private static let keptLogLines = 5000
+
+    private func trimLog() {
+        guard let text = try? String(contentsOf: logURL, encoding: .utf8) else { return }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count > Self.keptLogLines * 2 else { return }
+        let kept = lines.suffix(Self.keptLogLines).joined(separator: "\n")
+        try? kept.data(using: .utf8)?.write(to: logURL, options: .atomic)
     }
 
     private func log(_ line: String) {

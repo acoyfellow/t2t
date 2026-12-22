@@ -1,7 +1,31 @@
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import { type DrawShape, ServerFrameJson } from '../../shared/protocol';
+import { overlayMachine } from '../../shared/fsm.mjs';
 import { type ActionEvent, applyAction, hideIdle } from './cursors.svelte';
+
+type ShellHeardLedger = {
+  turnId: string;
+  generated: string;
+  heard: string;
+  interrupted: boolean;
+  interruptLatencyMs: number;
+  reason: string;
+};
+
+type CallState = {
+  active: boolean;
+  phase: string;
+  muted: boolean;
+  micActive: boolean;
+  speaking: boolean;
+  bargeInCount: number;
+  turnCount: number;
+  elapsedSeconds?: number;
+  lastInterruptLatencyMs?: number;
+  heardLedger?: ShellHeardLedger;
+  resumedFromToken?: string;
+};
 
 type ShellEvent =
   | { type: 'hold'; mode: 'dictate' | 'agent' }
@@ -10,6 +34,11 @@ type ShellEvent =
   | { type: 'partial'; mode: 'dictate' | 'agent'; text: string }
   | { type: 'level'; value: number }
   | { type: 'speaking'; value: boolean }
+  | { type: 'callState'; value: CallState }
+  | { type: 'callUtterance'; text: string; screen: { width: number; height: number } }
+  | { type: 'heardLedger'; ledger: ShellHeardLedger }
+  | { type: 'bargeIn'; reason: string }
+  | { type: 'resumed'; token: string; message: string }
   | { type: 'settings'; value: Settings }
   | { type: 'windowClosed'; id: string }
   | { type: 'section'; value: string }
@@ -58,11 +87,14 @@ export type Settings = {
   muteWhileTalking: boolean;
   confirmMcp: boolean;
   voice: string;
+  ttsEngine: string;
+  ttsSpeaker: string;
   indicatorStyle: import('./lib/Indicator.svelte').IndicatorStyle;
+  model: string;
   mcp: McpServer[];
   mcpPath: string;
   gateway: { state: 'unknown' | 'refreshing' | 'ok' | 'login-needed' | 'push-failed'; hoursLeft?: number; error?: string; host?: string };
-  permissions: { inputMonitoring: boolean; accessibility: boolean; screenRecording: boolean; keys: boolean };
+  permissions: { microphone: boolean; inputMonitoring: boolean; accessibility: boolean; screenRecording: boolean; keys: boolean };
 };
 export type TranscriptLine = { at: number; mode: 'dictate' | 'agent'; role: 'you' | 'agent' | 'error'; text: string };
 
@@ -106,12 +138,13 @@ const localTools = async (): Promise<McpToolEntry[]> => {
   }
 };
 
+const DRAWS_OWN_CURSOR = new Set(['hand']);
 let actionSeq = -1;
 const pollActions = async () => {
   try {
     const response = await fetch(`${mcpHost}/actions?since=${Math.max(actionSeq, 0)}`, { headers: { authorization: `Bearer ${agentKey}` } });
     const body = (await response.json()) as { seq: number; events: ActionEvent[] };
-    if (actionSeq >= 0) for (const event of body.events) applyAction(event);
+    if (actionSeq >= 0) for (const event of body.events.filter((entry) => !DRAWS_OWN_CURSOR.has(entry.server))) applyAction(event);
     actionSeq = body.seq;
   } catch {
     return;
@@ -146,6 +179,15 @@ export const overlay = $state({
   transcript: [] as TranscriptLine[],
   trace: [] as TraceLine[],
   traceOpen: false,
+  call: {
+    active: false,
+    phase: 'off',
+    muted: false,
+    micActive: false,
+    speaking: false,
+    bargeInCount: 0,
+    turnCount: 0,
+  } as CallState,
 });
 
 const transcriptKey = 't2t.transcript';
@@ -232,7 +274,7 @@ const connect = () => {
     }
     if (value.turnId !== overlay.turnId && value.turnId !== 'none') return;
     if (value.type === 'text') {
-      overlay.phase = 'speaking';
+      applyPhase('TEXT');
       overlay.reply += value.text;
       speakReadySentences(false);
     }
@@ -242,16 +284,22 @@ const connect = () => {
       overlay.activity = '';
       if (!value.reply.startsWith(overlay.reply)) spokenUpTo = Math.min(spokenUpTo, value.reply.length);
       overlay.reply = value.reply;
-      overlay.phase = 'idle';
+      applyPhase('DONE');
       remember({ mode: 'agent', role: 'agent', text: value.reply });
       speakReadySentences(true);
     }
     if (value.type === 'failed') {
       overlay.lastError = gatewayHint(`${value.step}: ${value.reason}`);
-      overlay.phase = 'idle';
+      applyPhase('FAILED');
       remember({ mode: 'agent', role: 'error', text: overlay.lastError });
     }
   };
+};
+
+const applyPhase = (event: string) => {
+  const next = overlayMachine.send(overlay.phase, event);
+  if (next) overlay.phase = next;
+  else shell({ command: 'log', line: `illegal overlay transition ${overlay.phase}+${event}` });
 };
 
 const pendingConfirms = new Map<string, () => void>();
@@ -287,7 +335,7 @@ const speakReadySentences = (final: boolean) => {
   if (cut <= 0) return;
   const chunk = pending.slice(0, cut).trim();
   spokenUpTo += cut;
-  if (chunk !== '') shell({ command: 'speakChunk', text: chunk });
+  if (chunk !== '') shell({ command: 'speakChunk', text: chunk, turnId: overlay.turnId });
 };
 
 const sendTurn = async (text: string, screen: { width: number; height: number }) => {
@@ -297,7 +345,7 @@ const sendTurn = async (text: string, screen: { width: number; height: number })
   overlay.trace = [];
   overlay.lastError = '';
   overlay.activity = '';
-  overlay.phase = 'thinking';
+  applyPhase('RELEASE_AGENT');
   spokenUpTo = 0;
   shell({ command: 'stopSpeaking' });
   const tools = await localTools();
@@ -306,7 +354,7 @@ const sendTurn = async (text: string, screen: { width: number; height: number })
     shell({ command: 'log', line: 'socket idle, reconnecting before the turn' });
     freshSocket();
   }
-  send({ type: 'turn', turnId, text, screen, tools });
+  send({ type: 'turn', turnId, text, screen, model: overlay.settings?.model, tools });
   watchTurn(turnId);
 };
 
@@ -330,7 +378,7 @@ const watchTurn = (turnId: string) => {
   turnWatch = setTimeout(() => {
     if (overlay.turnId !== turnId || overlay.phase !== 'thinking' || lastFrameAt > sentAt) return;
     shell({ command: 'log', line: `turn ${turnId.slice(0, 8)}: no answer in ${FIRST_FRAME_MS / 1000}s` });
-    overlay.phase = 'idle';
+    applyPhase('TIMEOUT');
     overlay.lastError = 'The agent did not answer. Try again.';
     freshSocket();
   }, FIRST_FRAME_MS);
@@ -344,6 +392,46 @@ const receive = (event: ShellEvent) => {
   }
   if (event.type === 'speaking') {
     overlay.talking = event.value;
+    return;
+  }
+  if (event.type === 'callState') {
+    overlay.call = event.value;
+    return;
+  }
+  if (event.type === 'heardLedger') {
+    overlay.call = { ...overlay.call, heardLedger: event.ledger, lastInterruptLatencyMs: event.ledger.interrupted ? event.ledger.interruptLatencyMs : overlay.call.lastInterruptLatencyMs };
+    send({
+      type: 'heard_ledger',
+      turnId: event.ledger.turnId,
+      generated: event.ledger.generated,
+      heard: event.ledger.heard,
+      interrupted: event.ledger.interrupted,
+      interruptLatencyMs: event.ledger.interruptLatencyMs,
+      reason: event.ledger.reason,
+    });
+    return;
+  }
+  if (event.type === 'bargeIn') {
+    if (overlay.turnId !== '' && (overlay.phase === 'thinking' || overlay.phase === 'speaking')) {
+      send({ type: 'cancel', turnId: overlay.turnId });
+    }
+    overlay.activity = '';
+    if (overlay.phase !== 'idle') applyPhase('ESCAPE');
+    return;
+  }
+  if (event.type === 'resumed') {
+    overlay.reply = event.message;
+    remember({ mode: 'agent', role: 'agent', text: event.message });
+    return;
+  }
+  if (event.type === 'callUtterance') {
+    if (event.text.trim() === '') return;
+    remember({ mode: 'agent', role: 'you', text: event.text });
+    if (overlay.turnId !== '' && (overlay.phase === 'thinking' || overlay.phase === 'speaking')) {
+      send({ type: 'cancel', turnId: overlay.turnId });
+    }
+    if (overlay.phase === 'idle') applyPhase('HOLD');
+    sendTurn(event.text, event.screen);
     return;
   }
   if (event.type === 'stats') {
@@ -373,18 +461,18 @@ const receive = (event: ShellEvent) => {
   if (event.type === 'hold') {
     overlay.heard = '';
     overlay.mode = event.mode;
-    overlay.phase = 'listening';
+    applyPhase('HOLD');
   }
   if (event.type === 'release') overlay.level = 0;
-  if (event.type === 'release') overlay.phase = event.mode === 'agent' ? 'thinking' : 'idle';
+  if (event.type === 'release') applyPhase(event.mode === 'agent' ? 'RELEASE_AGENT' : 'RELEASE_DICTATE');
   if (event.type === 'transcript') {
     if (event.text.trim() === '') {
-      overlay.phase = 'idle';
+      applyPhase('TRANSCRIPT_EMPTY');
       return;
     }
     remember({ mode: event.mode, role: 'you', text: event.text });
     if (event.mode === 'dictate') {
-      overlay.phase = 'idle';
+      if (overlay.phase === 'listening') applyPhase('RELEASE_DICTATE');
       overlay.heard = '';
       if (!event.streamed) shell({ command: 'paste', text: event.text });
     } else sendTurn(event.text, event.screen);
@@ -404,7 +492,7 @@ export const dismiss = () => {
   overlay.shapes = [];
   overlay.reply = '';
   overlay.lastError = '';
-  overlay.phase = 'idle';
+  if (overlay.phase !== 'idle') applyPhase('ESCAPE');
 };
 
 export const setSetting = (key: string, value: unknown) => shell({ command: 'set', key, value });

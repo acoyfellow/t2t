@@ -1,0 +1,45 @@
+{
+  "at": "2026-12-21T16:40:18.166Z",
+  "subject": "t2t-self-fix",
+  "revisionTag": "fix-probe-mxxi36pz",
+  "binaryDigest": "d17718d469674dfa1d1369b2588fe7f01e27245f472647989db7cf7ec64ea28d",
+  "signature": "designated => identifier \"dev.coey.t2t\" and certificate leaf = H\"2ec9bcf38da486a12a23b3983633aef1c5ce0a7b\"",
+  "resumeToken": "e6d220a0-36f",
+  "health": {
+    "revision": "fix-probe-mxxi36pz",
+    "builtAt": "2026-12-21T16:40:14Z",
+    "lastTranslateMode": "none",
+    "resumedFromToken": "e6d220a0-36f",
+    "callPhase": "listening",
+    "bundlePath": "/Applications/T2T.app",
+    "callActive": true,
+    "selfFixProbe": "probe-mxxi36pz",
+    "inputMonitoring": true,
+    "uptimeSeconds": 1,
+    "ttsEngine": "aura-2",
+    "accessibility": true,
+    "lastTranslateMs": 0,
+    "ok": true,
+    "lastSttMs": 0,
+    "micActive": true,
+    "ambientMode": "active",
+    "whisperModel": "ggml-large-v3-turbo-q5_0.bin",
+    "pid": 10867,
+    "keys": true,
+    "whisperServerReady": true,
+    "speaking": false
+  },
+  "customLiveDetail": "selfFixProbe=probe-mxxi36pz",
+  "signedProof": {
+    "proof": {
+      "artifactDigest": "d17718d469674dfa1d1369b2588fe7f01e27245f472647989db7cf7ec64ea28d",
+      "verifier": "t2t-keeper-verifier",
+      "policy": "t2t-v2-living-v1",
+      "result": "pass",
+      "evidence": "{\"revisionTag\":\"fix-probe-mxxi36pz\",\"signatureOk\":true,\"portableChecks\":[{\"name\":\"typecheck\",\"ok\":true},{\"name\":\"machines-test\",\"ok\":true,\"detail\":\"ℹ pass 47\"}],\"spore\":{\"available\":true,\"authenticated\":false,\"url\":\"https://spore.customer0.dev\",\"binPath\":\"/Users/jcoeyman/cloudflare/spore/bin/spore.mjs\",\"used\":false,\"reachable\":true,\"detail\":\"https://spore.customer0.dev reachable (HTTP 200); local ~/.spore/config.json token not set, ran portable checks locally\"},\"customTest\":{\"ran\":false,\"ok\":true}}"
+    },
+    "keyId": "1f9888a46135e06e",
+    "signature": "W5bFht77GAM8csitUzFwZoef51TNC2Y75AkFjGuKzg0jKU1eIvcjNV3wHawF1bzmLBecjs+mq/t/JyCTG+t1Bw=="
+  },
+  "chainOk": true
+}

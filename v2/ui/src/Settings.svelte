@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { loadTranscript, overlay, setSetting, type TranscriptLine } from './connection.svelte';
+  import { loadTranscript, overlay, setSetting, shell, type TranscriptLine } from './connection.svelte';
   import Indicator, { indicatorStyles, type IndicatorPhase } from './lib/Indicator.svelte';
+  import models from './lib/models.json';
+  import { findVoiceModel, resolveVoice, SELECTABLE_VOICE_MODELS } from '../../shared/voices';
   import Mark from './lib/Mark.svelte';
   import McpPanel from './McpPanel.svelte';
   import WindowsPanel from './WindowsPanel.svelte';
@@ -31,6 +33,12 @@
   });
 
   const settings = $derived(overlay.settings);
+  const voice = $derived(resolveVoice(settings?.ttsEngine, settings?.ttsSpeaker));
+  const pickVoiceModel = (id: string) => {
+    const next = findVoiceModel(id);
+    setSetting('ttsEngine', id);
+    if (next && !next.speakers.includes(settings?.ttsSpeaker ?? '')) setSetting('ttsSpeaker', next.defaultSpeaker);
+  };
   const previewPhases: { phase: IndicatorPhase; mode: 'dictate' | 'agent'; label: string }[] = [
     { phase: 'listening', mode: 'dictate', label: 'Dictating' },
     { phase: 'listening', mode: 'agent', label: 'Asking the agent' },
@@ -66,12 +74,18 @@
   const permissionRows = $derived(
     settings
       ? [
-          { label: 'Input Monitoring', ok: settings.permissions.inputMonitoring, why: 'Hear Fn and Fn+Ctrl' },
-          { label: 'Accessibility', ok: settings.permissions.accessibility, why: 'Paste into other apps' },
-          { label: 'Screen Recording', ok: settings.permissions.screenRecording, why: 'Let the agent see your screen' },
+          { label: 'Microphone', ok: settings.permissions.microphone, why: 'Lets t2t hear you while you hold Fn, so your words become text.', pane: 'Microphone' },
+          { label: 'Input Monitoring', ok: settings.permissions.inputMonitoring, why: 'Lets t2t hear the Fn key you hold to start and stop talking.', pane: 'InputMonitoring' },
+          { label: 'Accessibility', ok: settings.permissions.accessibility, why: 'Lets t2t type your words into the app you are in, at your cursor.', pane: 'Accessibility' },
+          { label: 'Screen Recording', ok: settings.permissions.screenRecording, why: 'Lets your agent see your screen when you ask it a question.', pane: 'ScreenRecording' },
         ]
       : [],
   );
+  $effect(() => {
+    if (section !== 'general') return;
+    const timer = setInterval(() => shell({ command: 'settings' }), 1500);
+    return () => clearInterval(timer);
+  });
 </script>
 
 <div class="flex min-h-screen">
@@ -92,7 +106,7 @@
     {/each}
   </aside>
 
-  <main class="flex-1 overflow-y-auto p-8">
+  <main class="min-w-0 flex-1 overflow-y-auto p-8">
     {#if section === 'windows'}
       <WindowsPanel />
     {:else if section === 'stats'}
@@ -179,8 +193,22 @@
           <span>Speak agent replies aloud</span>
           <input type="checkbox" class="h-4 w-4 accent-[#c27aff]" checked={settings.speak} onchange={(event) => setSetting('speak', event.currentTarget.checked)} />
         </label>
+        <label class="mb-4 flex items-center justify-between gap-4 text-sm">
+          <span>Voice model <span class="text-white/40">(same catalog as My AX)</span></span>
+          <select class="w-72 rounded-md border border-white/10 bg-black/40 px-2 py-1 text-sm" value={voice.model.id} onchange={(event) => pickVoiceModel(event.currentTarget.value)}>
+            {#each SELECTABLE_VOICE_MODELS as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
+          </select>
+        </label>
+        {#if voice.model.provider !== 'local'}
+          <label class="mb-4 flex items-center justify-between gap-4 text-sm">
+            <span>Speaker</span>
+            <select class="w-72 rounded-md border border-white/10 bg-black/40 px-2 py-1 text-sm" value={voice.speaker} onchange={(event) => setSetting('ttsSpeaker', event.currentTarget.value)}>
+              {#each voice.model.speakers as sp (sp)}<option value={sp}>{sp}</option>{/each}
+            </select>
+          </label>
+        {/if}
         <label class="flex items-center justify-between gap-4 text-sm">
-          <span>Voice <span class="text-white/40">(macOS <code>say -v</code> name, empty for system voice)</span></span>
+          <span>Fallback voice <span class="text-white/40">(macOS <code>say -v</code> name, empty for system voice)</span></span>
           <input
             class="w-48 rounded-md border border-white/10 bg-black/40 px-2 py-1 text-sm"
             value={settings.voice}
@@ -192,8 +220,25 @@
 
       <section class="mb-6 rounded-xl border border-white/5 bg-white/[0.03] p-5">
         <h2 class="mb-4 text-sm font-medium text-white/80">Model</h2>
+        <label class="mb-4 flex items-center justify-between gap-4 text-sm">
+          <span>Agent model <span class="text-white/40">(answers Fn+Ctrl turns)</span></span>
+          <select
+            class="w-64 rounded-md border border-white/10 bg-black/40 px-2 py-1 text-sm"
+            value={settings.model}
+            onchange={(event) => setSetting('model', event.currentTarget.value)}
+            data-testid="model-select"
+          >
+            {#each [...new Set(models.map((m) => m.family))].sort() as family (family)}
+              <optgroup label={family}>
+                {#each models.filter((m) => m.family === family) as model (model.id)}
+                  <option value={model.id}>{model.name} · ${model.cost?.input ?? '?'} / ${model.cost?.output ?? '?'} per M</option>
+                {/each}
+              </optgroup>
+            {/each}
+          </select>
+        </label>
         <div class="flex items-center justify-between gap-4 text-sm">
-          <span>Claude Opus 5.5 {#if settings.gateway.host}<span class="text-white/40">· {settings.gateway.host}</span>{/if}</span>
+          <span>Gateway {#if settings.gateway.host}<span class="text-white/40">· {settings.gateway.host}</span>{/if}</span>
           <div class="flex items-center gap-3">
             {#if settings.gateway.state === 'ok'}
               <span class="rounded-full bg-[#00ffa3]/15 px-2 py-0.5 text-xs text-[#00ffa3]">Signed in · {settings.gateway.hoursLeft}h left</span>
@@ -222,9 +267,13 @@
         <h2 class="mb-4 text-sm font-medium text-white/80">Permissions</h2>
         <div class="grid gap-3">
           {#each permissionRows as row (row.label)}
-            <div class="flex items-center justify-between text-sm">
-              <span>{row.label} <span class="text-white/40">· {row.why}</span></span>
-              <span class="rounded-full px-2 py-0.5 text-xs {row.ok ? 'bg-[#00ffa3]/15 text-[#00ffa3]' : 'bg-amber-500/15 text-amber-300'}">{row.ok ? 'Granted' : 'Needed'}</span>
+            <div class="flex items-center justify-between gap-4 text-sm">
+              <span><span class="text-white/85">{row.label}</span> <span class="text-white/45">{row.why}</span></span>
+              {#if row.ok}
+                <span class="shrink-0 rounded-full bg-[#00ffa3]/15 px-2 py-0.5 text-xs text-[#00ffa3]" data-testid="permission-granted">Granted</span>
+              {:else}
+                <button type="button" class="shrink-0 rounded-md border border-white/15 px-2.5 py-1 text-xs hover:bg-white/10" onclick={() => shell({ command: 'openPane', pane: row.pane })} data-testid="permission-grant">Grant…</button>
+              {/if}
             </div>
           {/each}
         </div>

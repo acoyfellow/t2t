@@ -1,0 +1,105 @@
+{
+  "at": "2026-12-14T15:20:23.133Z",
+  "rows": [
+    {
+      "model": "claude-haiku-5-5",
+      "kind": "simple",
+      "status": "done",
+      "wallMs": 3652,
+      "serverMs": 1070,
+      "usd": 0.003982275,
+      "tools": [],
+      "reply": "17 times 6 is 102.",
+      "error": null
+    },
+    {
+      "model": "claude-haiku-5-5",
+      "kind": "tool",
+      "status": "done",
+      "wallMs": 2614,
+      "serverMs": 2097,
+      "usd": 0.0011357849999999998,
+      "tools": [
+        "mcp_call",
+        "keeper.self_inspect"
+      ],
+      "reply": "Yes, health ok is true.",
+      "error": null
+    },
+    {
+      "model": "gpt-6-luna",
+      "kind": "simple",
+      "status": "done",
+      "wallMs": 1441,
+      "serverMs": 1048,
+      "usd": 0.0027267999999999997,
+      "tools": [],
+      "reply": "17 times 6 is 102.",
+      "error": null
+    },
+    {
+      "model": "gpt-6-luna",
+      "kind": "tool",
+      "status": "done",
+      "wallMs": 3169,
+      "serverMs": 2367,
+      "usd": 0.0007502800000000001,
+      "tools": [
+        "mcp_call",
+        "keeper.self_inspect"
+      ],
+      "reply": "Yes, health ok is true.",
+      "error": null
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "kind": "simple",
+      "status": "done",
+      "wallMs": 1358,
+      "serverMs": 860,
+      "usd": 0.101258,
+      "tools": [],
+      "reply": "17 times 6 is 102.",
+      "error": null
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "kind": "tool",
+      "status": "done",
+      "wallMs": 3792,
+      "serverMs": 3044,
+      "usd": 0.1001718,
+      "tools": [
+        "mcp_call",
+        "keeper.self_inspect"
+      ],
+      "reply": "Yes, health ok is true.",
+      "error": null
+    },
+    {
+      "model": "claude-opus-5-5",
+      "kind": "simple",
+      "status": "done",
+      "wallMs": 1907,
+      "serverMs": 1422,
+      "usd": 0.013000600000000001,
+      "tools": [],
+      "reply": "17 times 6 is 102.",
+      "error": null
+    },
+    {
+      "model": "claude-opus-5-5",
+      "kind": "tool",
+      "status": "done",
+      "wallMs": 3810,
+      "serverMs": 3146,
+      "usd": 0.0257514,
+      "tools": [
+        "mcp_call",
+        "keeper.self_inspect"
+      ],
+      "reply": "Yes, health ok is true.",
+      "error": null
+    }
+  ]
+}

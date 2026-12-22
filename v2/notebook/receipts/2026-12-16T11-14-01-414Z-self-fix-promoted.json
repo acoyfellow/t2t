@@ -1,0 +1,40 @@
+{
+  "at": "2026-12-16T11:14:01.414Z",
+  "subject": "t2t-self-fix",
+  "revisionTag": "fix-probe-mxq18ez8",
+  "binaryDigest": "2299cd20d06e5728f8cfee4bdff89a7473803a39ce67bc01dfcc62876c1fabbb",
+  "signature": "designated => identifier \"dev.coey.t2t\" and certificate leaf = H\"2ec9bcf38da486a12a23b3983633aef1c5ce0a7b\"",
+  "resumeToken": "d5d3d028-8a9",
+  "health": {
+    "inputMonitoring": true,
+    "callPhase": "listening",
+    "keys": true,
+    "builtAt": "2026-12-16T11:13:58Z",
+    "callActive": true,
+    "ambientMode": "active",
+    "resumedFromToken": "d5d3d028-8a9",
+    "ok": true,
+    "accessibility": true,
+    "bundlePath": "/Applications/T2T.app",
+    "ttsEngine": "aura-2",
+    "speaking": false,
+    "selfFixProbe": "probe-mxq18ez8",
+    "uptimeSeconds": 0,
+    "pid": 5501,
+    "micActive": true,
+    "revision": "fix-probe-mxq18ez8"
+  },
+  "customLiveDetail": "selfFixProbe=probe-mxq18ez8",
+  "signedProof": {
+    "proof": {
+      "artifactDigest": "2299cd20d06e5728f8cfee4bdff89a7473803a39ce67bc01dfcc62876c1fabbb",
+      "verifier": "t2t-keeper-verifier",
+      "policy": "t2t-v2-living-v1",
+      "result": "pass",
+      "evidence": "{\"revisionTag\":\"fix-probe-mxq18ez8\",\"signatureOk\":true,\"portableChecks\":[{\"name\":\"typecheck\",\"ok\":true},{\"name\":\"machines-test\",\"ok\":true,\"detail\":\"ℹ pass 47\"}],\"spore\":{\"available\":true,\"authenticated\":false,\"url\":\"https://spore.customer0.dev\",\"binPath\":\"/Users/jcoeyman/cloudflare/spore/bin/spore.mjs\",\"used\":false,\"reachable\":true,\"detail\":\"https://spore.customer0.dev reachable (HTTP 200); local ~/.spore/config.json token not set, ran portable checks locally\"},\"customTest\":{\"ran\":false,\"ok\":true}}"
+    },
+    "keyId": "1f9888a46135e06e",
+    "signature": "tU3RU7tWmdgn30GiZ8nA3A2Qc/b0mPYSv/EU8oT6oJtZ126Q6PWrPkZfpLYQ3q74ZdAlPJvKE62ccN4+mUTIDw=="
+  },
+  "chainOk": true
+}

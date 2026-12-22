@@ -1,0 +1,9 @@
+{
+  "at": "2026-12-21T16:36:29.143Z",
+  "subject": "t2t-self-fix",
+  "revisionTag": "tamper-mxxhydlf",
+  "binaryDigest": "9c7408039e3b0b94591302c90d45237790feec91113336d648085f424efea28f",
+  "admitted": false,
+  "reason": "signature does not verify",
+  "chainOk": true
+}

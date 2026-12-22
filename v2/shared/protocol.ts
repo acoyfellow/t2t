@@ -34,16 +34,45 @@ export type AgentWindow = typeof AgentWindow.Type;
 
 export const WindowClosed = Schema.Struct({ type: Schema.Literal('window_closed'), id: Schema.String });
 
+export const HeardLedgerEntry = Schema.Struct({
+  turnId: Schema.String,
+  generated: Schema.String,
+  heard: Schema.String,
+  interrupted: Schema.Boolean,
+  interruptLatencyMs: Schema.Number,
+  reason: Schema.String,
+  at: Schema.Number,
+});
+export type HeardLedgerEntry = typeof HeardLedgerEntry.Type;
+
+export const HeardLedgerFrame = Schema.Struct({
+  type: Schema.Literal('heard_ledger'),
+  turnId: Schema.String,
+  generated: Schema.String,
+  heard: Schema.String,
+  interrupted: Schema.Boolean,
+  interruptLatencyMs: Schema.Number,
+  reason: Schema.optional(Schema.String),
+});
+export type HeardLedgerFrame = typeof HeardLedgerFrame.Type;
+
 export const TurnRequest = Schema.Struct({
   type: Schema.Literal('turn'),
   turnId: Schema.String,
   text: Schema.String,
   screen: Schema.optional(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
+  model: Schema.optional(Schema.String),
   tools: Schema.optional(Schema.Array(McpTool)),
 });
 export type TurnRequest = typeof TurnRequest.Type;
 
-export const ClientFrame = Schema.Union([TurnRequest, Schema.Struct({ type: Schema.Literal('cancel'), turnId: Schema.String }), McpResult, WindowClosed]);
+export const ClientFrame = Schema.Union([
+  TurnRequest,
+  Schema.Struct({ type: Schema.Literal('cancel'), turnId: Schema.String }),
+  McpResult,
+  WindowClosed,
+  HeardLedgerFrame,
+]);
 export type ClientFrame = typeof ClientFrame.Type;
 
 export const ServerFrame = Schema.Union([

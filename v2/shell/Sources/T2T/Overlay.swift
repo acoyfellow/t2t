@@ -1,9 +1,14 @@
 import AppKit
 import WebKit
 
+private final class PassivePanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
 @MainActor
 final class Overlay: NSObject, WKNavigationDelegate {
-    let window: NSWindow
+    let window: NSPanel
     let webView: WKWebView
 
     init(bridge: Bridge) {
@@ -17,7 +22,16 @@ final class Overlay: NSObject, WKNavigationDelegate {
         if #available(macOS 13.3, *) { webView.isInspectable = true }
 
         let frame = Overlay.coveredFrame()
-        window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let panel = PassivePanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.hidesOnDeactivate = false
+        panel.worksWhenModal = true
+        window = panel
         super.init()
         webView.navigationDelegate = self
         window.contentView = webView

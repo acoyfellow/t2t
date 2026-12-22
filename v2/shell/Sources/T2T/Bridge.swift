@@ -6,11 +6,16 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     weak var overlay: WKWebView?
     weak var settings: WKWebView?
     var onPaste: (String) -> Void = { _ in }
-    var onSpeak: (String) -> Void = { _ in }
-    var onSpeakChunk: (String) -> Void = { _ in }
-    var onStopSpeaking: () -> Void = {}
+    var onSpeak: (String, String?) -> Void = { _, _ in }
+    var onSpeakChunk: (String, String?) -> Void = { _, _ in }
+    var onStopSpeaking: (String) -> Void = { _ in }
+    var onCallStart: () -> Void = {}
+    var onCallStop: () -> Void = {}
+    var onCallMute: (Bool) -> Void = { _ in }
+    var onBargeIn: (String?) -> Void = { _ in }
     var onHitRegions: ([[String: Double]]) -> Void = { _ in }
     var onOpenSettings: () -> Void = {}
+    var onOpenPane: (String) -> Void = { _ in }
     var onWindow: ([String: Any]) -> Void = { _ in }
     var onWindowClose: (String) -> Void = { _ in }
     var onWindowRecord: (String, Double, String) -> Void = { _, _, _ in }
@@ -30,11 +35,19 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "paste":
             if let text = body["text"] as? String { onPaste(text) }
         case "speak":
-            if let text = body["text"] as? String { onSpeak(text) }
+            if let text = body["text"] as? String { onSpeak(text, body["turnId"] as? String) }
         case "speakChunk":
-            if let text = body["text"] as? String { onSpeakChunk(text) }
+            if let text = body["text"] as? String { onSpeakChunk(text, body["turnId"] as? String) }
         case "stopSpeaking":
-            onStopSpeaking()
+            onStopSpeaking(body["reason"] as? String ?? "ui")
+        case "callStart":
+            onCallStart()
+        case "callStop":
+            onCallStop()
+        case "callMute":
+            onCallMute(body["muted"] as? Bool ?? true)
+        case "bargeIn":
+            onBargeIn(body["text"] as? String)
         case "hitRegions":
             onHitRegions((body["rects"] as? [[String: Double]]) ?? [])
         case "window":
@@ -49,6 +62,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             onWindows((body["windows"] as? [[String: Any]]) ?? [])
         case "openSettings":
             onOpenSettings()
+        case "openPane":
+            if let pane = body["pane"] as? String { onOpenPane(pane) }
         case "settings":
             send(["type": "settings", "value": settingsState()], to: message.webView)
         case "set":

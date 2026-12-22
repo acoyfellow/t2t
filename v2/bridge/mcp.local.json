@@ -3,6 +3,10 @@
     "hand": {
       "command": "bun",
       "args": ["run", "/Users/jcoeyman/cloudflare/do/src/mcp.ts"]
+    },
+    "keeper": {
+      "command": "node",
+      "args": ["/Users/jcoeyman/cloudflare/t2t/.wt-v2/v2/keeper/mcp-server.mjs"]
     }
   }
 }

@@ -1,0 +1,545 @@
+[
+  {
+    "id": "claude-fable-5",
+    "name": "Claude Fable 5",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 10,
+      "output": 50,
+      "cacheRead": 1,
+      "cacheWrite": 12.5
+    }
+  },
+  {
+    "id": "claude-fable-5-1",
+    "name": "Claude Fable 5.1",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 10,
+      "output": 50,
+      "cacheRead": 0.25,
+      "cacheWrite": 12.5
+    }
+  },
+  {
+    "id": "claude-haiku-4-5",
+    "name": "Claude Haiku 4.5",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 1,
+      "output": 5,
+      "cacheRead": 0.1,
+      "cacheWrite": 1.25
+    }
+  },
+  {
+    "id": "claude-haiku-5-5",
+    "name": "Claude Haiku 5.5",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 0.1,
+      "output": 0.5,
+      "cacheRead": 0.01,
+      "cacheWrite": 0.125,
+      "tiers": [
+        {
+          "inputTokensAbove": 100000,
+          "input": 0.5,
+          "output": 2.5,
+          "cacheRead": 0.05,
+          "cacheWrite": 0.625
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-opus-4-5",
+    "name": "Claude Opus 4.5",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 5,
+      "output": 25,
+      "cacheRead": 0.5,
+      "cacheWrite": 6.25
+    }
+  },
+  {
+    "id": "claude-opus-4-6",
+    "name": "Claude Opus 4.6",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 5,
+      "output": 25,
+      "cacheRead": 0.5,
+      "cacheWrite": 6.25
+    }
+  },
+  {
+    "id": "claude-opus-4-7",
+    "name": "Claude Opus 4.7",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 5,
+      "output": 25,
+      "cacheRead": 0.5,
+      "cacheWrite": 6.25
+    }
+  },
+  {
+    "id": "claude-opus-4-8",
+    "name": "Claude Opus 4.8",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 5,
+      "output": 25,
+      "cacheRead": 0.5,
+      "cacheWrite": 6.25
+    }
+  },
+  {
+    "id": "claude-opus-5",
+    "name": "Claude Opus 5",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 5,
+      "output": 25,
+      "cacheRead": 0.5,
+      "cacheWrite": 6.25
+    }
+  },
+  {
+    "id": "claude-opus-5-5",
+    "name": "Claude Opus 5.5",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.2,
+      "cacheWrite": 5
+    }
+  },
+  {
+    "id": "claude-sonnet-4-5",
+    "name": "Claude Sonnet 4.5",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 3,
+      "output": 15,
+      "cacheRead": 0.3,
+      "cacheWrite": 3.75,
+      "tiers": [
+        {
+          "inputTokensAbove": 200000,
+          "input": 6,
+          "output": 22.5,
+          "cacheRead": 0.6,
+          "cacheWrite": 7.5
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-sonnet-4-6",
+    "name": "Claude Sonnet 4.6",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 3,
+      "output": 15,
+      "cacheRead": 0.3,
+      "cacheWrite": 3.75
+    }
+  },
+  {
+    "id": "claude-sonnet-5",
+    "name": "Claude Sonnet 5",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.2,
+      "cacheWrite": 2.5
+    }
+  },
+  {
+    "id": "claude-sonnet-5-5",
+    "name": "Claude Sonnet 5.5",
+    "family": "Anthropic",
+    "api": "anthropic-messages",
+    "cost": {
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.2,
+      "cacheWrite": 2.5
+    }
+  },
+  {
+    "id": "gpt-5",
+    "name": "GPT-5",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 1.07,
+      "output": 8.5,
+      "cacheRead": 0.107,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5-codex",
+    "name": "GPT-5 Codex",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 1.07,
+      "output": 8.5,
+      "cacheRead": 0.107,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5-nano",
+    "name": "GPT-5 Nano",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 0.05,
+      "output": 0.4,
+      "cacheRead": 0.005,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.1",
+    "name": "GPT-5.1",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 1.07,
+      "output": 8.5,
+      "cacheRead": 0.107,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.1-codex",
+    "name": "GPT-5.1 Codex",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 1.07,
+      "output": 8.5,
+      "cacheRead": 0.107,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.1-codex-max",
+    "name": "GPT-5.1 Codex Max",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 1.25,
+      "output": 10,
+      "cacheRead": 0.125,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.1-codex-mini",
+    "name": "GPT-5.1 Codex Mini",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 0.25,
+      "output": 2,
+      "cacheRead": 0.025,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.2",
+    "name": "GPT-5.2",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 1.75,
+      "output": 14,
+      "cacheRead": 0.175,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.2-codex",
+    "name": "GPT-5.2 Codex",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 1.75,
+      "output": 14,
+      "cacheRead": 0.175,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.3-codex",
+    "name": "GPT-5.3 Codex",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 1.75,
+      "output": 14,
+      "cacheRead": 0.175,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.4",
+    "name": "GPT-5.4",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 2.5,
+      "output": 15,
+      "cacheRead": 0.25,
+      "cacheWrite": 0,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 5,
+          "output": 22.5,
+          "cacheRead": 0.5,
+          "cacheWrite": 0
+        }
+      ]
+    }
+  },
+  {
+    "id": "gpt-5.4-mini",
+    "name": "GPT-5.4 Mini",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 0.75,
+      "output": 4.5,
+      "cacheRead": 0.075,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.4-nano",
+    "name": "GPT-5.4 Nano",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 0.2,
+      "output": 1.25,
+      "cacheRead": 0.02,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.4-pro",
+    "name": "GPT-5.4 Pro",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 30,
+      "output": 180,
+      "cacheRead": 30,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.5",
+    "name": "GPT-5.5",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 5,
+      "output": 30,
+      "cacheRead": 0.5,
+      "cacheWrite": 0,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 10,
+          "output": 45,
+          "cacheRead": 1,
+          "cacheWrite": 0
+        }
+      ]
+    }
+  },
+  {
+    "id": "gpt-5.5-pro",
+    "name": "GPT-5.5 Pro",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 30,
+      "output": 180,
+      "cacheRead": 30,
+      "cacheWrite": 0
+    }
+  },
+  {
+    "id": "gpt-5.6-luna",
+    "name": "GPT-5.6 Luna",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 0.2,
+      "output": 1.2,
+      "cacheRead": 0.02,
+      "cacheWrite": 0.25,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 0.4,
+          "output": 1.8,
+          "cacheRead": 0.04,
+          "cacheWrite": 0.5
+        }
+      ]
+    }
+  },
+  {
+    "id": "gpt-5.6-sol",
+    "name": "GPT-5.6 Sol",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.4,
+      "cacheWrite": 5,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 8,
+          "output": 30,
+          "cacheRead": 0.8,
+          "cacheWrite": 10
+        }
+      ]
+    }
+  },
+  {
+    "id": "gpt-5.6-terra",
+    "name": "GPT-5.6 Terra",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 2,
+      "output": 12,
+      "cacheRead": 0.2,
+      "cacheWrite": 2.5,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 4,
+          "output": 18,
+          "cacheRead": 0.4,
+          "cacheWrite": 5
+        }
+      ]
+    }
+  },
+  {
+    "id": "gpt-6-astra",
+    "name": "GPT-6 Astra",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 10,
+      "output": 50,
+      "cacheRead": 1,
+      "cacheWrite": 12.5,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 20,
+          "output": 75,
+          "cacheRead": 2,
+          "cacheWrite": 25
+        }
+      ]
+    }
+  },
+  {
+    "id": "gpt-6-luna",
+    "name": "GPT-6 Luna",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 0.1,
+      "output": 0.5,
+      "cacheRead": 0.01,
+      "cacheWrite": 0.125,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 0.2,
+          "output": 0.75,
+          "cacheRead": 0.02,
+          "cacheWrite": 0.25
+        }
+      ]
+    }
+  },
+  {
+    "id": "gpt-6-sol",
+    "name": "GPT-6 Sol",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.2,
+      "cacheWrite": 2.5,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 4,
+          "output": 15,
+          "cacheRead": 0.4,
+          "cacheWrite": 5
+        }
+      ]
+    }
+  },
+  {
+    "id": "gpt-6.1-sol",
+    "name": "GPT-6.1 Sol",
+    "family": "OpenAI",
+    "api": "openai-responses",
+    "cost": {
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 2.5,
+      "tiers": [
+        {
+          "inputTokensAbove": 272000,
+          "input": 4,
+          "output": 15,
+          "cacheRead": 0.2,
+          "cacheWrite": 5
+        }
+      ]
+    }
+  }
+]

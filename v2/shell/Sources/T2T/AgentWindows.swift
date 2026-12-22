@@ -1,9 +1,13 @@
 import AppKit
 import WebKit
 
+private final class BackgroundPanel: NSPanel {
+    override var canBecomeMain: Bool { false }
+}
+
 @MainActor
 final class AgentWindows: NSObject, NSWindowDelegate {
-    private var windows: [String: NSWindow] = [:]
+    private var windows: [String: NSPanel] = [:]
     private var sources: [String: String] = [:]
     private var closingByAgent: Set<String> = []
     var onUserClosed: (String) -> Void = { _ in }
@@ -23,24 +27,26 @@ final class AgentWindows: NSObject, NSWindowDelegate {
         configuration.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: configuration)
         if #available(macOS 13.3, *) { webView.isInspectable = true }
-        let window = NSWindow(
+        let window = BackgroundPanel(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
+        window.becomesKeyOnlyIfNeeded = true
+        window.hidesOnDeactivate = false
         window.identifier = NSUserInterfaceItemIdentifier("t2t-window-\(id)")
         window.title = title
         window.contentView = webView
         window.isReleasedWhenClosed = false
         window.level = .normal
-        window.collectionBehavior = [.managed]
+        window.collectionBehavior = [.managed, .ignoresCycle]
         window.delegate = self
         window.setFrameAutosaveName("t2t-window-\(id)")
         if !window.setFrameUsingName("t2t-window-\(id)") { window.center() }
         webView.loadHTMLString(html, baseURL: URL(string: "https://t2t.local/"))
         windows[id] = window
-        window.orderFront(nil)
-        log("window \(id) opened")
+        window.orderBack(nil)
+        log("window \(id) opened in background")
     }
 
     func close(id: String) {

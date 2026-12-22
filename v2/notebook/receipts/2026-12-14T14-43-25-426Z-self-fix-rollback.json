@@ -1,0 +1,26 @@
+{
+  "at": "2026-12-14T14:43:25.426Z",
+  "subject": "t2t-self-fix",
+  "revisionTag": "broken-mxndtzzj",
+  "candidateDigest": "0f93654a52462e2f61360db1d8b3f903f4d3081469e0729565c37dedc7f5fcb5",
+  "failureReason": "live health failed: ok=false keys=true resumed=true sigMatch=true err=none",
+  "restoredDigest": "f9762d156c9423abfea3425a5e9cff81832270a3a7243b7c83de4730c470082f",
+  "restoredHealth": {
+    "inputMonitoring": true,
+    "ok": true,
+    "builtAt": "2026-12-14T14:43:00Z",
+    "callPhase": "off",
+    "micActive": false,
+    "pid": 4907,
+    "accessibility": true,
+    "resumedFromToken": "4fd4bba0-375",
+    "keys": true,
+    "callActive": false,
+    "revision": "fix-probe-mxndtkoe",
+    "selfFixProbe": "probe-mxndtkoe",
+    "speaking": false,
+    "bundlePath": "/Users/jcoeyman/cloudflare/t2t/.wt-v2/v2/dist/T2T.app",
+    "uptimeSeconds": 0
+  },
+  "chainOk": true
+}
