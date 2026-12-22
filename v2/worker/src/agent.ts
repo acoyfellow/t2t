@@ -568,24 +568,34 @@ export class Agent extends DurableObject<AgentEnv> {
   }
 
   /**
-   * Streaming voice turn: tokens stream from the LLM, the first clause/sentence is synthesized
-   * as soon as it is complete, and each audio chunk is emitted in order while later chunks render.
+   * Streaming voice turn: tokens stream from the LLM, each clause/sentence starts TTS immediately,
+   * and audio bytes are forwarded in order as they arrive (no buffering). `commit` gates output and
+   * history so a speculative turn started on Flux EagerEndOfTurn can be discarded on TurnResumed.
    */
   private async runFastVoiceTurn(
     transcript: string,
     voice: { model?: string | null; speaker?: string | null },
-    emit: (chunk: { seq: number; text: string; audio: ArrayBuffer; contentType: string; model: string; speaker: string; ttsMs: number; fallbackFrom?: string; sinceTurnMs: number }) => void,
-  ): Promise<{ turnId: string; reply: string; llmFirstTokenMs: number; llmMs: number; firstAudioMs: number; chunks: number; audioBytes: number }> {
+    out: {
+      start: (meta: { seq: number; text: string; contentType: string; model: string; speaker: string; ttsFirstByteMs: number; sinceTurnMs: number; fallbackFrom?: string }) => void;
+      bytes: (data: Uint8Array) => void;
+      end: (meta: { seq: number; bytes: number }) => void;
+    },
+    commit: Promise<boolean> = Promise.resolve(true),
+  ): Promise<{ committed: boolean; turnId: string; reply: string; llmFirstTokenMs: number; llmMs: number; firstAudioMs: number; chunks: number; audioBytes: number }> {
     const turnId = `voice-${crypto.randomUUID().slice(0, 8)}`;
     const started = Date.now();
     const history = this.ctx.storage.kv.get<{ role: 'user' | 'assistant'; content: string }[]>('voiceHistory') ?? [];
     const interrupted = this.pendingInterruptedContext();
     const nextHistory = [...history, { role: 'user' as const, content: `${transcript}${interrupted}` }].slice(-12);
     const systemPrompt = [
-      'You are t2t, Jordan’s continuous voice partner running on his Cloudflare Durable Object.',
+      'You are t2t, Jordan\u2019s continuous voice partner running on his Cloudflare Durable Object.',
       'Reply in one or two crisp spoken sentences. No markdown, no lists, no filler.',
       'Be honest about what you know and do not fabricate tool actions.',
     ].join(' ');
+    const abort = new AbortController();
+    let committed: boolean | undefined;
+    const dropped = () => committed === false;
+    void commit.then((ok) => { committed = ok; if (!ok) abort.abort(); });
     const stream = (await this.aiRun()('@cf/meta/llama-3.1-8b-instruct-fast', {
       messages: [{ role: 'system', content: systemPrompt }, ...nextHistory],
       max_tokens: 72,
@@ -599,16 +609,38 @@ export class Agent extends DurableObject<AgentEnv> {
     let llmFirstTokenMs = -1;
     let firstAudioMs = -1;
     let audioBytes = 0;
-    let chain: Promise<void> = Promise.resolve();
+    let chain: Promise<void> = commit.then(() => undefined);
+    const gateway = this.voiceGateway();
     const speak = (text: string) => {
       const mySeq = seq++;
-      const render = this.synthesizeBuffered(text, voice.model, voice.speaker);
+      const t0 = Date.now();
+      const render = synthesizeVoice({ run: this.aiRun(), gateway, text, model: voice.model, speaker: voice.speaker, signal: abort.signal })
+        .then((r) => ({ r, ms: Date.now() - t0 }))
+        .catch(() => null);
       chain = chain.then(async () => {
-        const r = await render.catch(() => null);
-        if (!r || r.audio.byteLength === 0) return;
-        if (firstAudioMs < 0) firstAudioMs = Date.now() - started;
-        audioBytes += r.audio.byteLength;
-        emit({ seq: mySeq, text, audio: r.audio, contentType: r.contentType, model: r.model, speaker: r.speaker, ttsMs: r.ttsMs, fallbackFrom: r.fallbackFrom, sinceTurnMs: Date.now() - started });
+        const got = await render;
+        if (!got || dropped()) return;
+        const { r, ms } = got;
+        out.start({ seq: mySeq, text, contentType: r.contentType, model: r.model, speaker: r.speaker, ttsFirstByteMs: ms, sinceTurnMs: Date.now() - started, fallbackFrom: r.fallbackFrom });
+        let n = 0;
+        const push = (u: Uint8Array) => {
+          if (u.byteLength === 0) return;
+          if (firstAudioMs < 0) firstAudioMs = Date.now() - started;
+          n += u.byteLength;
+          out.bytes(u);
+        };
+        if (r.body instanceof ArrayBuffer) push(new Uint8Array(r.body));
+        else {
+          const reader = r.body.getReader();
+          for (;;) {
+            if (dropped()) { await reader.cancel().catch(() => {}); break; }
+            const { done, value } = await reader.read();
+            if (done) break;
+            push(value);
+          }
+        }
+        audioBytes += n;
+        out.end({ seq: mySeq, bytes: n });
       });
     };
 
@@ -616,6 +648,7 @@ export class Agent extends DurableObject<AgentEnv> {
     const decoder = new TextDecoder();
     let sse = '';
     for (;;) {
+      if (dropped()) { await reader.cancel().catch(() => {}); break; }
       const { done, value } = await reader.read();
       if (done) break;
       sse += decoder.decode(value, { stream: true });
@@ -639,24 +672,29 @@ export class Agent extends DurableObject<AgentEnv> {
       }
     }
     const llmMs = Date.now() - started;
-    if (pending.trim()) speak(pending.trim());
-    reply = reply.trim() || 'Got it.';
-    if (seq === 0) speak(reply);
+    if (!dropped()) {
+      if (pending.trim()) speak(pending.trim());
+      reply = reply.trim() || 'Got it.';
+      if (seq === 0) speak(reply);
+    }
     await chain;
-    this.ctx.storage.kv.put('voiceHistory', [...nextHistory, { role: 'assistant' as const, content: reply }].slice(-20));
-    const tts = resolveVoice(voice.model, voice.speaker);
-    this.saveRecord({
-      turnId,
-      startedAt: started,
-      endedAt: Date.now(),
-      input: transcript,
-      status: 'done',
-      reply,
-      tools: [`voice-ws:flux+${tts.model.id}:${tts.speaker}`],
-      draws: [],
-      usd: 0,
-    });
-    return { turnId, reply, llmFirstTokenMs, llmMs, firstAudioMs, chunks: seq, audioBytes };
+    const ok = (await commit) === true;
+    if (ok) {
+      this.ctx.storage.kv.put('voiceHistory', [...nextHistory, { role: 'assistant' as const, content: reply }].slice(-20));
+      const tts = resolveVoice(voice.model, voice.speaker);
+      this.saveRecord({
+        turnId,
+        startedAt: started,
+        endedAt: Date.now(),
+        input: transcript,
+        status: 'done',
+        reply,
+        tools: [`voice-ws:flux+${tts.model.id}:${tts.speaker}`],
+        draws: [],
+        usd: 0,
+      });
+    }
+    return { committed: ok, turnId, reply, llmFirstTokenMs, llmMs, firstAudioMs, chunks: seq, audioBytes };
   }
 
   private async handleVoiceWebSocket(request: Request): Promise<Response> {
@@ -701,19 +739,27 @@ export class Agent extends DurableObject<AgentEnv> {
 
     let inFlight = false;
     let suppressBargeUntil = 0;
+    // Speculative turn started on Flux EagerEndOfTurn; released on EndOfTurn, dropped on TurnResumed.
+    let speculative: { transcript: string; resolve: (ok: boolean) => void; startedAt: number } | undefined;
+    const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-    const completeTranscript = async (transcript: string, mode: string) => {
-      if (!transcript || inFlight) return;
+    const startTurn = (transcript: string, mode: string, commit: Promise<boolean>) => {
       inFlight = true;
       const tTurn = Date.now();
-      try {
-        const result = await this.runFastVoiceTurn(transcript, { model: ttsModel, speaker }, (chunk) => {
+      return this.runFastVoiceTurn(transcript, { model: ttsModel, speaker }, {
+        start: (meta) => {
           suppressBargeUntil = Date.now() + 1500;
-          server.send(JSON.stringify({ type: 'voice_audio', seq: chunk.seq, text: chunk.text, contentType: chunk.contentType, model: chunk.model, speaker: chunk.speaker, ttsMs: chunk.ttsMs, sinceTurnMs: chunk.sinceTurnMs, fallbackFrom: chunk.fallbackFrom }));
-          server.send(chunk.audio);
-        });
-        server.send(
-          JSON.stringify({
+          server.send(JSON.stringify({ type: 'voice_audio', ...meta }));
+        },
+        bytes: (data) => {
+          suppressBargeUntil = Date.now() + 1500;
+          server.send(data);
+        },
+        end: (meta) => server.send(JSON.stringify({ type: 'voice_audio_end', ...meta })),
+      }, commit)
+        .then((result) => {
+          if (!result.committed) return;
+          server.send(JSON.stringify({
             type: 'voice_turn',
             mode,
             turnId: result.turnId,
@@ -727,13 +773,38 @@ export class Agent extends DurableObject<AgentEnv> {
             audioBytes: result.audioBytes,
             tts: ttsModel,
             speaker,
-          }),
-        );
-      } catch (error) {
-        server.send(JSON.stringify({ type: 'error', detail: String(error) }));
-      } finally {
-        inFlight = false;
+          }));
+        })
+        .catch((error) => server.send(JSON.stringify({ type: 'error', detail: String(error) })))
+        .finally(() => { inFlight = false; });
+    };
+
+    const completeTranscript = async (transcript: string, mode: string) => {
+      if (!transcript) return;
+      if (speculative) {
+        const spec = speculative;
+        speculative = undefined;
+        if (norm(spec.transcript) === norm(transcript)) {
+          spec.resolve(true);
+          server.send(JSON.stringify({ type: 'eager_commit', savedMs: Date.now() - spec.startedAt }));
+          return;
+        }
+        spec.resolve(false);
+        server.send(JSON.stringify({ type: 'eager_discard', reason: 'transcript changed' }));
+        for (let i = 0; i < 50 && inFlight; i++) await new Promise((r) => setTimeout(r, 20));
       }
+      if (inFlight) return;
+      await startTurn(transcript, mode, Promise.resolve(true));
+    };
+
+    const beginSpeculative = (transcript: string) => {
+      if (!transcript || inFlight || speculative) return;
+      let resolve!: (ok: boolean) => void;
+      const commit = new Promise<boolean>((r) => { resolve = r; });
+      speculative = { transcript, resolve, startedAt: Date.now() };
+      const timeout = setTimeout(() => { if (speculative?.resolve === resolve) { speculative = undefined; resolve(false); } }, 4000);
+      void commit.finally(() => clearTimeout(timeout));
+      this.ctx.waitUntil(startTurn(transcript, 'ws_flux_eager', commit));
     };
 
     if (fluxWs) {
@@ -748,12 +819,21 @@ export class Agent extends DurableObject<AgentEnv> {
           return;
         }
         const kind = msg.event ?? msg.type ?? '';
-        if (kind === 'StartOfTurn' && !inFlight && Date.now() > suppressBargeUntil) {
+        if (kind === 'StartOfTurn' && !inFlight && !speculative && Date.now() > suppressBargeUntil) {
           server.send(JSON.stringify({ type: 'barge_in', at: Date.now() }));
           return;
         }
         if (kind === 'Update' && typeof msg.transcript === 'string' && msg.transcript.trim()) {
           server.send(JSON.stringify({ type: 'interim', transcript: msg.transcript.trim() }));
+          return;
+        }
+        if (kind === 'EagerEndOfTurn') {
+          beginSpeculative((msg.transcript ?? '').trim());
+          server.send(JSON.stringify({ type: 'eager_eot', transcript: msg.transcript ?? '' }));
+          return;
+        }
+        if (kind === 'TurnResumed') {
+          if (speculative) { speculative.resolve(false); speculative = undefined; server.send(JSON.stringify({ type: 'eager_discard', reason: 'turn resumed' })); }
           return;
         }
         if (kind === 'EndOfTurn') {

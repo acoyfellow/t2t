@@ -108,18 +108,37 @@ function collectWs(ws: UpgradedSocket, onMessage: (msg: Record<string, unknown>,
   });
 }
 
-async function geminiLive(gw: VoiceGateway, model: VoiceModel, voice: string, text: string, signal?: AbortSignal, fetchFn: typeof fetch = fetch) {
-  const res = await fetchFn(`${gw.root}/google-ai-studio/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`, { headers: { ...gatewayHeaders(gw), Upgrade: 'websocket' } });
+async function upgrade(fetchFn: typeof fetch, url: string, headers: Record<string, string>): Promise<{ ws?: UpgradedSocket; detail: string }> {
+  const res = await fetchFn(url, { headers: { ...headers, Upgrade: 'websocket' } });
   const ws = (res as Response & { webSocket?: UpgradedSocket }).webSocket;
-  if (!ws) throw new Error(`${model.id} no websocket (http ${res.status} ${(await res.text().catch(() => '')).slice(0, 120)})`);
+  if (ws) return { ws, detail: 'ok' };
+  return { detail: `http ${res.status} ${(await res.text().catch(() => '')).slice(0, 140)}` };
+}
+
+/** Gateway URL forms for Gemini Live; the gateway must be able to resolve the model before the WS upgrade. */
+export const geminiLiveUrls = (root: string, model: string) => {
+  const ws = `${root}/google-ai-studio/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`;
+  return [ws];
+};
+
+async function geminiLive(gw: VoiceGateway, model: VoiceModel, voice: string, text: string, signal?: AbortSignal, fetchFn: typeof fetch = fetch) {
+  const tried: string[] = [];
+  let ws: UpgradedSocket | undefined;
+  for (const url of geminiLiveUrls(gw.root, model.upstreamModel ?? '')) {
+    const r = await upgrade(fetchFn, url, gatewayHeaders(gw));
+    if (r.ws) { ws = r.ws; break; }
+    tried.push(`${url.slice(gw.root.length)} -> ${r.detail}`);
+  }
+  if (!ws) throw new Error(`${model.id} no websocket: ${tried.join(' | ')}`);
   ws.accept?.();
   const name = voice[0].toUpperCase() + voice.slice(1);
   const prompt = model.upstreamModel === 'gemini-4-live-translate' ? text : `Speak the following text aloud naturally and verbatim, without adding commentary:\n\n${text}`;
   let sent = false;
-  const wav = await collectWs(ws, (msg, done, chunks) => {
+  const live = ws;
+  const wav = await collectWs(live, (msg, done, chunks) => {
     if (msg.setupComplete !== undefined && !sent) {
       sent = true;
-      ws.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text: prompt }] }], turnComplete: true } }));
+      live.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text: prompt }] }], turnComplete: true } }));
     }
     const sc = msg.serverContent as { turnComplete?: boolean; modelTurn?: { parts?: { inlineData?: { mimeType?: string; data?: string } }[] } } | undefined;
     let rate: number | undefined;
@@ -130,7 +149,44 @@ async function geminiLive(gw: VoiceGateway, model: VoiceModel, voice: string, te
       chunks.push(b64ToBytes(part.inlineData.data));
     }
     if (sc?.turnComplete) done(rate);
-  }, () => ws.send(JSON.stringify({ setup: { model: `models/${model.upstreamModel}`, generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: name } } } } } })), signal);
+  }, () => live.send(JSON.stringify({ setup: { model: `models/${model.upstreamModel}`, generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: name } } } } } })), signal);
+  return { body: wav, contentType: 'audio/wav' };
+}
+
+/**
+ * GPT-Live is not a Realtime-API model: it runs on wss://.../v1/live/sessions with session.start
+ * (full duplex, audio in/out). For TTS we start a session whose instructions are the line to say.
+ */
+async function openaiLive(gw: VoiceGateway, model: VoiceModel, voice: string, text: string, signal?: AbortSignal, fetchFn: typeof fetch = fetch) {
+  const tried: string[] = [];
+  let ws: UpgradedSocket | undefined;
+  const viaGateway = await upgrade(fetchFn, `${gw.root}/openai/live/sessions`, gatewayHeaders(gw));
+  if (viaGateway.ws) ws = viaGateway.ws;
+  else tried.push(`gateway live/sessions -> ${viaGateway.detail}`);
+  if (!ws) throw new Error(`${model.id} no websocket: ${tried.join(' | ')}`);
+  ws.accept?.();
+  const live = ws;
+  let lastAudioAt = 0;
+  let idle: ReturnType<typeof setInterval> | undefined;
+  const wav = await collectWs(live, (msg, done, chunks) => {
+    const type = String(msg.type ?? '');
+    if (type === 'session.output_audio.delta' && typeof msg.delta === 'string') {
+      chunks.push(b64ToBytes(msg.delta));
+      lastAudioAt = Date.now();
+      idle ??= setInterval(() => { if (Date.now() - lastAudioAt > 900) { clearInterval(idle); try { live.send(JSON.stringify({ type: 'session.close' })); } catch {} done(24000); } }, 150);
+    }
+    if (type === 'session.output_audio.done' || type === 'session.output_transcript.done' || type === 'session.closed' || type === 'error') { if (idle) clearInterval(idle); done(24000); }
+  }, () => {
+    live.send(JSON.stringify({
+      type: 'session.start',
+      session: {
+        model: model.upstreamModel,
+        instructions: `You are a text-to-speech voice. As soon as the session starts, say exactly this, verbatim, then stop and say nothing else: ${text}`,
+        audio: { format: { type: 'audio/pcm', rate: 24000 }, output: { voice } },
+      },
+    }));
+  }, signal, 20000);
+  if (idle) clearInterval(idle);
   return { body: wav, contentType: 'audio/wav' };
 }
 
@@ -188,6 +244,7 @@ export async function synthesizeVoice(opts: {
         return geminiLive(opts.gateway, model, speaker, opts.text, opts.signal, opts.fetchFn);
       case 'openai-realtime':
         if (!opts.gateway) throw new Error('gateway not configured');
+        if (model.upstreamModel?.startsWith('gpt-live')) return openaiLive(opts.gateway, model, speaker, opts.text, opts.signal, opts.fetchFn);
         return openaiRealtime(opts.gateway, model, speaker, opts.text, opts.signal, opts.fetchFn);
       case 'local': throw new Error('local voice is rendered on the Mac');
     }

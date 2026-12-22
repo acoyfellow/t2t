@@ -96,6 +96,28 @@ describe('synthesizeVoice', () => {
   });
 });
 
+describe('gpt-live', () => {
+  test('uses live/sessions with session.start, not the realtime API', async () => {
+    const ws = new FakeWs((msg, w) => {
+      if (msg.type === 'session.start') { w.push({ type: 'session.output_audio.delta', delta: b64([7, 0, 8, 0]) }); w.push({ type: 'session.output_audio.done' }); }
+    });
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => { urls.push(url); return Object.assign(new Response(null), { webSocket: ws }); }) as unknown as typeof fetch;
+    const out = await synthesizeVoice({ run: async () => null, gateway: gw, text: 'hi there', model: 'openai/gpt-live-1.2', speaker: 'marin', fetchFn, strict: true });
+    expect(urls).toEqual(['https://gw.example/openai/live/sessions']);
+    const start = JSON.parse(ws.sent[0]);
+    expect(start.type).toBe('session.start');
+    expect(start.session).toMatchObject({ model: 'gpt-live-1.2', audio: { output: { voice: 'marin' } } });
+    expect(start.session.instructions).toContain('hi there');
+    expect((out.body as ArrayBuffer).byteLength).toBe(48);
+  });
+  test('unreachable models are hidden from pickers', async () => {
+    const { SELECTABLE_VOICE_MODELS } = await import('../../shared/voices');
+    expect(SELECTABLE_VOICE_MODELS.map((m) => m.id).filter((id) => /melotts|gemini|gpt-live/.test(id))).toEqual([]);
+    expect(SELECTABLE_VOICE_MODELS.length).toBe(8);
+  });
+});
+
 describe('takeSpeakable', () => {
   test('first chunk can be a clause, later chunks wait for sentences', () => {
     expect(takeSpeakable('Sure, checking the deploy now', true)).toBeNull();
