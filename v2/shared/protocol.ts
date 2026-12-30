@@ -108,6 +108,8 @@ export const TurnRecord = Schema.Struct({
   tools: Schema.Array(Schema.String),
   draws: Schema.Array(DrawShape),
   usd: Schema.Number,
+  // Every provider/model that answered in this turn, so cost and routing can be audited from /agent/turns.
+  models: Schema.optional(Schema.Array(Schema.String)),
   error: Schema.optional(Schema.Struct({ step: Schema.String, reason: Schema.String })),
 });
 export type TurnRecord = typeof TurnRecord.Type;

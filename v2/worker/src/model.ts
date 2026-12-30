@@ -8,6 +8,7 @@ import { OPENCODE_MODELS } from '@earendil-works/pi-ai/providers/opencode.models
 import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
+import { withForeignThinkingStripped } from './foreignThinking';
 
 const ANSWERED_BY_BINDING = 'answered-in-process-by-the-ai-binding';
 
@@ -66,6 +67,7 @@ const API_PATHS: Readonly<Record<string, string>> = {
   'anthropic-messages': '/anthropic',
   'openai-responses': '/openai/v1',
   'openai-completions': '/openai/v1',
+  'google-generative-ai': '/google-ai-studio/v1beta',
 };
 
 export const gatewayBaseFor = (url: string, api: string) => `${gatewayRoot(url)}${API_PATHS[api] ?? '/openai/v1'}`;
@@ -82,7 +84,12 @@ export const tokenExpiry = (token: string): number | undefined => {
   }
 };
 
-export const gatewayProvider = (env: GatewayEnv, currentToken: () => string): Provider => {
+// Gateway models missing from the pinned pi-ai catalog, cloned from the closest template (price from the gateway).
+const EXTRA_GATEWAY_MODELS = [
+  { id: 'gemini-4-neon', name: 'Gemini 4 Neon', base: 'gemini-4-argon', cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 0 } },
+] as const;
+
+export const gatewayProvider = (env: GatewayEnv, currentToken: () => string, log: (line: string) => void = () => undefined): Provider => {
   const baseUrl = gatewayBaseFor(env.LLM_GATEWAY_URL, 'anthropic-messages');
   const headers = () => {
     const token = currentToken();
@@ -93,12 +100,19 @@ export const gatewayProvider = (env: GatewayEnv, currentToken: () => string): Pr
     name: 'OpenCode Cloudflare gateway',
     baseUrl,
     auth: { apiKey: { name: 'opencode gateway', resolve: async () => ({ auth: { headers: headers() }, source: 'gateway' }) } },
-    models: Object.values(OPENCODE_MODELS).map((model) => ({ ...model, provider: GATEWAY_PROVIDER, baseUrl: gatewayBaseFor(env.LLM_GATEWAY_URL, model.api), contextWindow: Math.min(model.contextWindow, VOICE_CONTEXT_TOKENS) })),
+    models: [
+      ...Object.values(OPENCODE_MODELS),
+      ...EXTRA_GATEWAY_MODELS.flatMap((extra) => {
+        const template = OPENCODE_MODELS[extra.base];
+        return template === undefined || extra.id in OPENCODE_MODELS ? [] : [{ ...template, id: extra.id, name: extra.name, cost: extra.cost }];
+      }),
+    ].map((model) => ({ ...model, provider: GATEWAY_PROVIDER, baseUrl: gatewayBaseFor(env.LLM_GATEWAY_URL, model.api), contextWindow: Math.min(model.contextWindow, VOICE_CONTEXT_TOKENS) })),
     api: {
-      'anthropic-messages': anthropicMessagesApi(),
-      'google-generative-ai': googleGenerativeAIApi(),
-      'openai-completions': openAICompletionsApi(),
-      'openai-responses': openAIResponsesApi(),
+      'anthropic-messages': withForeignThinkingStripped(anthropicMessagesApi(), { log }),
+      // The Google SDK refuses to run without an API key; the gateway authenticates with cf-access-token instead.
+      'google-generative-ai': withForeignThinkingStripped(googleGenerativeAIApi(), { apiKey: 'gateway', log }),
+      'openai-completions': withForeignThinkingStripped(openAICompletionsApi(), { log }),
+      'openai-responses': withForeignThinkingStripped(openAIResponsesApi(), { log }),
     },
   });
 };

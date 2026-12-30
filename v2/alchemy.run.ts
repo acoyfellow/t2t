@@ -35,7 +35,7 @@ export default Alchemy.Stack(
         AGENT: Cloudflare.DurableObject<Agent>('Agent'),
         AI: Cloudflare.Workers.AI('AI'),
         GATEWAY: 'default',
-        MODEL: 'claude-opus-5-5',
+        MODEL: 'gemini-4-neon',
         LLM_GATEWAY_URL: gatewayUrl,
         LLM_GATEWAY_TOKEN: Redacted.make(gatewayToken),
         T2T_KEY: Redacted.make(key),

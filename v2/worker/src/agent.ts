@@ -162,6 +162,8 @@ const assistantMessages = (events: readonly AgentEvent[]) =>
 const costOf = (events: readonly AgentEvent[]): number =>
   assistantMessages(events).reduce((sum, message) => sum + message.usage.cost.total, 0);
 
+const modelsOf = (events: readonly AgentEvent[]): string[] => [...new Set(assistantMessages(events).map((message) => `${message.provider}/${message.model}`))];
+
 const replyOf = (events: readonly AgentEvent[]): Option.Option<string> => {
   const ends = assistantMessages(events);
   const last = ends.at(-1);
@@ -1209,9 +1211,9 @@ export class Agent extends DurableObject<AgentEnv> {
           const models = createModels({ authContext: bindingAuthContext });
           const workersAI = cloudflareWorkersAIProvider();
           models.setProvider(workersAI);
-          const gateway = gatewayProvider(this.env, () => this.gatewayToken());
+          const gateway = gatewayProvider(this.env, () => this.gatewayToken(), (line) => console.log(line));
           models.setProvider(gateway);
-          const provider = this.env.MODEL.startsWith('claude-') ? { id: GATEWAY_PROVIDER } : workersAI;
+          const provider = gateway.getModels().some((model) => model.id === this.env.MODEL) ? { id: GATEWAY_PROVIDER } : workersAI;
           const registry = createRegistry();
           registry.install(
             defineExtension({ name: 't2t', sections: [section('preamble', () => PROMPT, { tag: false })], tools: this.tools() }),
@@ -1241,11 +1243,9 @@ export class Agent extends DurableObject<AgentEnv> {
       this.active = Option.some(active);
       this.saveRecord({ turnId: request.turnId, startedAt: started, input: request.text, status: 'running', tools: [], draws: [], usd: 0 });
       const { harness, conversation, gateway } = yield* pi('open', () => this.open());
-      const requested = request.model;
-      if (requested !== undefined && requested !== this.env.MODEL) {
-        const known = gateway.getModels().some((model) => model.id === requested);
-        if (known) yield* pi('configure', () => conversation.configure({ model: { provider: GATEWAY_PROVIDER, modelId: requested }, thinkingLevel: 'low' }, CONTEXT));
-      }
+      // Pinned: the deploy's MODEL (gemini-4-neon) answers every turn. A model saved in the shell is ignored so an
+      // old setting can't route turns to an expensive model.
+      if (request.model !== undefined && request.model !== this.env.MODEL) console.log(`model pinned: ignoring requested ${request.model}, using ${this.env.MODEL}`);
       const seen: AgentEvent[] = [];
       let streamedSoFar = '';
       let broadcastLength = 0;
@@ -1330,6 +1330,7 @@ export class Agent extends DurableObject<AgentEnv> {
         tools: active.tools,
         draws: active.draws,
         usd,
+        models: modelsOf(seen),
       });
       this.broadcast({ type: 'done', turnId: request.turnId, reply, usd });
     }).pipe(
