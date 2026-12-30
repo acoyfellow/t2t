@@ -35,6 +35,7 @@ import {
 import { gatewayRootOf, synthesizeVoice, takeSpeakable, voiceCatalog, type VoiceGateway } from './voice';
 import { resolveVoice } from '../../shared/voices';
 import { bindingAuthContext, GATEWAY_PROVIDER, type GatewayEnv, gatewayProvider, tokenExpiry, routeWorkersAIThroughBinding } from './model';
+import { installThinkingSafeFetch } from './thinkingBinding';
 
 export type AgentEnv = GatewayEnv & { readonly AI: Ai; readonly MODEL: string; readonly GATEWAY: string };
 
@@ -218,6 +219,7 @@ export class Agent extends DurableObject<AgentEnv> {
   constructor(ctx: DurableObjectState, env: AgentEnv) {
     super(ctx, env);
     routeWorkersAIThroughBinding(env.AI, env.GATEWAY);
+    installThinkingSafeFetch((line) => console.log(line));
   }
 
   private gatewayToken(): string {
