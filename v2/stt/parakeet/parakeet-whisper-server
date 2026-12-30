@@ -1,0 +1,23 @@
+#!/bin/bash
+# whisper-server-compatible STT launcher for T2T. T2T spawns it as a normal child process
+# (T2T_WHISPER_SERVER=<this file>), so it starts and stops with the app. No LaunchAgent, no daemon.
+# Accepts whisper-server's flags; Parakeet only uses --host/--port.
+# Fallback (T2T_STT_ENGINE=whisper, or Parakeet venv missing): whisper.cpp with the loop/truncation flags
+# removed (-nf disables temperature fallback -> repetition loops; -ac 512 caps audio context ~10 s).
+DIR="$(cd "$(dirname "$0")" && pwd)"
+PY="${T2T_PARAKEET_PYTHON:-$HOME/.local/share/uv/tools/parakeet-mlx/bin/python}"
+LOG="${T2T_STT_LOG:-$DIR/../../.tmp/logs/stt.log}"
+mkdir -p "$(dirname "$LOG")" 2>/dev/null
+export HF_HUB_OFFLINE=1
+if [ -x "$PY" ] && [ "${T2T_STT_ENGINE:-parakeet}" = parakeet ]; then
+  exec "$PY" "$DIR/parakeet-server.py" "$@" 2>>"$LOG"
+fi
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -nf) shift ;;
+    -ac) shift 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+exec /opt/homebrew/bin/whisper-server "${args[@]}" 2>>"$LOG"
