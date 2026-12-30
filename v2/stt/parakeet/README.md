@@ -20,7 +20,8 @@ no 30 s window, no fallback loop) behind the exact same HTTP contract.
 bash v2/stt/parakeet/install.sh   # isolated uv tool venv + weights; installs nothing persistent
 open --env T2T_WHISPER_SERVER="$PWD/v2/stt/parakeet/parakeet-whisper-server" -a <T2T app>
 ```
-T2T spawns the launcher as a normal child process (same lifecycle the whisper-server child had).
+T2T spawns the launcher as a normal child process; the server exits within ~1 s if T2T goes away
+(verified: app SIGTERM -> "parent gone; exiting"), so it never outlives the app.
 No LaunchAgent, no daemon (a KeepAlive LaunchAgent tripped SentinelOne persistence detection).
 
 **Rollback:** quit T2T, open it normally (no env) -> stock `/opt/homebrew/bin/whisper-server`.

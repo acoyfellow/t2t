@@ -228,5 +228,19 @@ class Server(HTTPServer):
 
 
 srv = Server((args.host, args.port), Handler)
+
+
+def exit_with_parent(parent):
+    # T2T spawns this as a child; if T2T quits without terminating it (e.g. SIGTERM/crash), we get
+    # re-parented to launchd. Exit so the server's lifetime matches the app's, like a child should.
+    while True:
+        time.sleep(1.0)
+        if os.getppid() != parent:
+            log(f"parent {parent} gone; exiting")
+            os._exit(0)
+
+
+if os.environ.get("T2T_STT_EXIT_WITH_PARENT", "1") == "1" and os.getppid() > 1:
+    threading.Thread(target=exit_with_parent, args=(os.getppid(),), daemon=True).start()
 log(f"serving on {args.host}:{args.port}")
 srv.serve_forever()
