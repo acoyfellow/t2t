@@ -166,6 +166,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        # Single-threaded server: never hold idle keep-alive connections (NSURLSession pools them), or the
+        # next client blocks until the idle one times out.
+        self.send_header("Connection", "close")
+        self.close_connection = True
         self.end_headers()
         self.wfile.write(body)
 
