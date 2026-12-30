@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { answerConfirm, dismiss, overlay, shell } from './connection.svelte';
+  import { answerConfirm, dismiss, overlay, shell, stopSpeech } from './connection.svelte';
   import AgentCursors from './lib/AgentCursors.svelte';
   import Indicator, { isIndicatorStyle } from './lib/Indicator.svelte';
   import Mark from './lib/Mark.svelte';
@@ -150,7 +150,7 @@
           aria-label="Stop speaking"
           title="Stop speaking"
           class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#c27aff] hover:bg-white/10"
-          onclick={() => shell({ command: 'stopSpeaking' })}
+          onclick={() => stopSpeech('button')}
         >
           <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z" /></svg>
         </button>

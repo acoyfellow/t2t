@@ -3,6 +3,7 @@ import * as Schema from 'effect/Schema';
 import { type DrawShape, ServerFrameJson } from '../../shared/protocol';
 import { overlayMachine } from '../../shared/fsm.mjs';
 import { type ActionEvent, applyAction, hideIdle } from './cursors.svelte';
+import { planSpeech, s0Speaking, speakS0, stopS0, warmS0 } from './lib/s0voice';
 
 type ShellHeardLedger = {
   turnId: string;
@@ -335,7 +336,60 @@ const speakReadySentences = (final: boolean) => {
   if (cut <= 0) return;
   const chunk = pending.slice(0, cut).trim();
   spokenUpTo += cut;
-  if (chunk !== '') shell({ command: 'speakChunk', text: chunk, turnId: overlay.turnId });
+  if (chunk !== '') routeChunk(chunk);
+};
+
+// S0 (s0-voice, local, instant) for short English readbacks; S2 (shell: worker TTS, then `say`) for the rest.
+// Once a turn moves to S2 it stays there, and S2 waits for queued S0 audio so the two never overlap.
+let s0Spoken = 0;
+let s2Sticky = false;
+let s0Drain: Promise<unknown> = Promise.resolve();
+let speechEpoch = 0;
+
+const sendS2 = (chunk: string, turnId: string) => {
+  const mine = speechEpoch;
+  void s0Drain.then(() => {
+    if (mine === speechEpoch && overlay.turnId === turnId) shell({ command: 'speakChunk', text: chunk, turnId });
+  });
+};
+
+const routeChunk = (chunk: string) => {
+  const turnId = overlay.turnId;
+  const callActive = (overlay as { call?: { active?: boolean } }).call?.active ?? false;
+  const plan = s2Sticky ? { tier: 'S2' as const, reason: 'turn already on S2' } : planSpeech(chunk, { spokenSoFar: s0Spoken, callActive });
+  shell({ command: 'log', line: `speech ${plan.tier}: ${plan.reason} (${chunk.length} chars)` });
+  if (plan.tier === 'S2') {
+    if (!s2Sticky && s0Spoken > 0) shell({ command: 'log', line: `s0: handing off to S2 (${plan.reason})` });
+    s2Sticky = true;
+    sendS2(chunk, turnId);
+    return;
+  }
+  s0Spoken += chunk.length;
+  overlay.talking = true;
+  const done = speakS0(chunk, { onIdle: () => (overlay.talking = false) }).then((result) => {
+    if (result.firstChunkMs !== undefined) shell({ command: 'log', line: `s0: first audio ${result.firstChunkMs.toFixed(1)} ms for ${chunk.length} chars` });
+    if (!result.ok && !result.stale && overlay.turnId === turnId) {
+      shell({ command: 'log', line: `s0: failed (${result.error}); S2 fallback` });
+      s2Sticky = true;
+      shell({ command: 'speakChunk', text: chunk, turnId });
+    }
+  });
+  s0Drain = done;
+};
+
+const resetSpeech = () => {
+  s0Spoken = 0;
+  s2Sticky = false;
+  s0Drain = Promise.resolve();
+};
+
+export const stopSpeech = (reason = '') => {
+  speechEpoch += 1;
+  const ms = stopS0();
+  overlay.talking = false;
+  if (reason) shell({ command: 'log', line: `s0: barge-in (${reason}) stop ${ms.toFixed(2)} ms` });
+  resetSpeech();
+  shell({ command: 'stopSpeaking' });
 };
 
 const sendTurn = async (text: string, screen: { width: number; height: number }) => {
@@ -347,7 +401,7 @@ const sendTurn = async (text: string, screen: { width: number; height: number })
   overlay.activity = '';
   applyPhase('RELEASE_AGENT');
   spokenUpTo = 0;
-  shell({ command: 'stopSpeaking' });
+  stopSpeech();
   const tools = await localTools();
   if (overlay.turnId !== turnId) return;
   if (Date.now() - lastFrameAt > STALE_SOCKET_MS) {
@@ -412,6 +466,7 @@ const receive = (event: ShellEvent) => {
     return;
   }
   if (event.type === 'bargeIn') {
+    stopSpeech(event.reason || 'barge-in');
     if (overlay.turnId !== '' && (overlay.phase === 'thinking' || overlay.phase === 'speaking')) {
       send({ type: 'cancel', turnId: overlay.turnId });
     }
@@ -459,6 +514,8 @@ const receive = (event: ShellEvent) => {
     return;
   }
   if (event.type === 'hold') {
+    if (s0Speaking() || overlay.talking) stopSpeech('ptt');
+    warmS0();
     overlay.heard = '';
     overlay.mode = event.mode;
     applyPhase('HOLD');
@@ -488,7 +545,7 @@ const receive = (event: ShellEvent) => {
 
 export const dismiss = () => {
   if (overlay.phase === 'thinking' && overlay.turnId !== '') send({ type: 'cancel', turnId: overlay.turnId });
-  shell({ command: 'stopSpeaking' });
+  stopSpeech();
   overlay.shapes = [];
   overlay.reply = '';
   overlay.lastError = '';
